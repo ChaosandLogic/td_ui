@@ -1,0 +1,217 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import Fastify from "fastify";
+import cors from "@fastify/cors";
+import fastifyStatic from "@fastify/static";
+import websocket from "@fastify/websocket";
+import { config } from "./config.js";
+import { createDb } from "./db/index.js";
+import { Registry } from "./registry.js";
+import { OscSender } from "./td/osc.js";
+import { PreviewRelay } from "./td/preview.js";
+import { TdLink } from "./td/link.js";
+import { ConfigStore } from "./services/configStore.js";
+import { PresetService } from "./services/presets.js";
+import { ScheduleService } from "./services/schedules.js";
+import { SettingsService } from "./services/settings.js";
+import { Scheduler } from "./scheduler.js";
+import { registerRoutes } from "./api/routes.js";
+import { registerBrowserWs } from "./api/browserWs.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+async function main() {
+  const db = createDb();
+  const registry = new Registry();
+  const osc = new OscSender();
+  osc.connect();
+  registry.setOscReady(true);
+
+  const preview = new PreviewRelay();
+  const configStore = new ConfigStore(db);
+  const settings = new SettingsService(db);
+  const presets = new PresetService(db, registry, osc);
+  const schedules = new ScheduleService(db);
+  const scheduler = new Scheduler(schedules, presets, settings);
+  const tdLink = new TdLink(registry, osc, preview, configStore);
+
+  const app = Fastify({ logger: true });
+  await app.register(cors, { origin: true });
+  await app.register(websocket);
+
+  tdLink.register(app);
+  registerBrowserWs(app, { registry, osc, preview, configStore, scheduler });
+  registerRoutes(app, { registry, osc, presets, schedules, configStore, scheduler });
+
+  const webDist = path.resolve(__dirname, "../../web/dist");
+  if (fs.existsSync(webDist)) {
+    await app.register(fastifyStatic, {
+      root: webDist,
+      prefix: "/",
+    });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.url.startsWith("/api") || req.url.startsWith("/ws") || req.url.startsWith("/td")) {
+        return reply.code(404).send({ error: "not found" });
+      }
+      return reply.sendFile("index.html");
+    });
+  }
+
+  // Demo schema so the UI works without TD connected
+  if (process.env.DEMO_SCHEMA !== "0") {
+    registry.setSchema(
+      [
+        {
+          id: "gradient",
+          name: "Gradient",
+          type: "source",
+          params: [
+            {
+              name: "Speed",
+              label: "Speed",
+              style: "Float",
+              page: "Look",
+              min: 0,
+              max: 5,
+              value: 1,
+            },
+            {
+              name: "Colora",
+              label: "Color A",
+              style: "RGB",
+              page: "Look",
+              value: [1, 0.2, 0.1],
+            },
+            {
+              name: "Colorb",
+              label: "Color B",
+              style: "RGB",
+              page: "Look",
+              value: [0.1, 0.3, 1],
+            },
+            {
+              name: "Resolution",
+              label: "Resolution",
+              style: "Menu",
+              page: "Config",
+              menuNames: ["720p", "1080p", "4k"],
+              menuLabels: ["720p", "1080p", "4K"],
+              value: "1080p",
+            },
+            {
+              name: "Fps",
+              label: "FPS",
+              style: "Float",
+              page: "Status",
+              value: 60,
+              readOnly: true,
+            },
+          ],
+        },
+        {
+          id: "noise",
+          name: "Noise",
+          type: "source",
+          params: [
+            {
+              name: "Scale",
+              label: "Scale",
+              style: "Float",
+              page: "Look",
+              min: 0.1,
+              max: 10,
+              value: 2,
+            },
+            {
+              name: "Seed",
+              label: "Seed",
+              style: "Int",
+              page: "Look",
+              min: 0,
+              max: 1000,
+              value: 42,
+            },
+            {
+              name: "Gpu",
+              label: "GPU %",
+              style: "Float",
+              page: "Status",
+              value: 12,
+              readOnly: true,
+            },
+          ],
+        },
+        {
+          id: "blur",
+          name: "Blur",
+          type: "effect",
+          params: [
+            {
+              name: "Amount",
+              label: "Amount",
+              page: "Look",
+              style: "Float",
+              min: 0,
+              max: 1,
+              value: 0.2,
+            },
+            {
+              name: "Enable",
+              label: "Enable",
+              page: "Look",
+              style: "Toggle",
+              value: 1,
+            },
+          ],
+        },
+        {
+          id: "ledwall",
+          name: "LED Wall",
+          type: "output",
+          params: [
+            {
+              name: "Brightness",
+              label: "Brightness",
+              page: "Config",
+              style: "Float",
+              min: 0,
+              max: 1,
+              value: 0.8,
+            },
+            {
+              name: "Connected",
+              label: "Connected",
+              page: "Status",
+              style: "Toggle",
+              value: 1,
+              readOnly: true,
+            },
+          ],
+        },
+      ],
+      "gradient",
+    );
+  }
+
+  scheduler.start();
+
+  await app.listen({ host: config.host, port: config.port });
+  console.log(`Handoff server on http://${config.host}:${config.port}`);
+  console.log(`TD WS: ${config.tdWsPath}  Browser WS: ${config.browserWsPath}`);
+  console.log(`OSC → ${config.oscHost}:${config.oscPort}`);
+
+  const shutdown = async () => {
+    scheduler.stop();
+    osc.close();
+    await app.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

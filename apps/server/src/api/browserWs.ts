@@ -1,0 +1,124 @@
+import type { FastifyInstance } from "fastify";
+import type { WebSocket } from "ws";
+import {
+  BrowserToServerMessageSchema,
+  type ParamValue,
+  type ScheduleState,
+  type ServerToBrowserMessage,
+} from "@handoff/shared";
+import { config } from "../config.js";
+import type { Registry } from "../registry.js";
+import type { OscSender } from "../td/osc.js";
+import type { PreviewRelay } from "../td/preview.js";
+import type { ConfigStore } from "../services/configStore.js";
+import type { Scheduler } from "../scheduler.js";
+
+export function registerBrowserWs(
+  app: FastifyInstance,
+  deps: {
+    registry: Registry;
+    osc: OscSender;
+    preview: PreviewRelay;
+    configStore: ConfigStore;
+    scheduler: Scheduler;
+  },
+) {
+  const { registry, osc, preview, configStore, scheduler } = deps;
+  const clients = new Set<WebSocket>();
+
+  const broadcast = (msg: ServerToBrowserMessage) => {
+    const data = JSON.stringify(msg);
+    for (const c of clients) {
+      if (c.readyState === c.OPEN) c.send(data);
+    }
+  };
+
+  registry.on("schema", () => {
+    broadcast({
+      type: "schema",
+      plugins: registry.listPlugins(),
+      activeSource: registry.activeSource,
+    });
+  });
+
+  registry.on("paramChanged", (pluginId: string, name: string, value: ParamValue) => {
+    broadcast({ type: "paramChanged", pluginId, name, value, ts: Date.now() });
+  });
+
+  registry.on("status", () => {
+    broadcast({
+      type: "status",
+      plugins: registry.statusSnapshot(),
+      activeSource: registry.activeSource,
+      ts: Date.now(),
+    });
+  });
+
+  registry.on("health", () => {
+    broadcast({ type: "health", health: registry.health });
+  });
+
+  registry.on("activeSource", (source: string | null) => {
+    broadcast({ type: "activeSource", source });
+  });
+
+  scheduler.on("state", (state: ScheduleState) => {
+    broadcast({ type: "schedule", state });
+  });
+
+  app.get(config.browserWsPath, { websocket: true }, (socket, req) => {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    const role = url.searchParams.get("role");
+
+    if (role === "preview") {
+      preview.addClient(socket);
+      return;
+    }
+
+    clients.add(socket);
+    socket.send(
+      JSON.stringify({
+        type: "schema",
+        plugins: registry.listPlugins(),
+        activeSource: registry.activeSource,
+      } satisfies ServerToBrowserMessage),
+    );
+    socket.send(
+      JSON.stringify({
+        type: "health",
+        health: registry.health,
+      } satisfies ServerToBrowserMessage),
+    );
+    socket.send(
+      JSON.stringify({
+        type: "schedule",
+        state: scheduler.state,
+      } satisfies ServerToBrowserMessage),
+    );
+
+    socket.on("message", (raw) => {
+      try {
+        const msg = BrowserToServerMessageSchema.parse(JSON.parse(raw.toString()));
+        if (msg.type === "setParam") {
+          registry.setParam(msg.pluginId, msg.name, msg.value, true);
+          osc.sendParam(msg.pluginId, msg.name, msg.value);
+          const param = registry.findParam(msg.pluginId, msg.name);
+          if (param?.page === "Config") {
+            configStore.save(msg.pluginId, msg.name, msg.value);
+          }
+        } else if (msg.type === "setActiveSource") {
+          osc.setActiveSource(msg.source);
+          registry.setActiveSource(msg.source);
+        } else if (msg.type === "pulse") {
+          osc.sendPulse(msg.pluginId, msg.name);
+        }
+      } catch (err) {
+        console.warn("[browser-ws] bad message", err);
+      }
+    });
+
+    socket.on("close", () => clients.delete(socket));
+  });
+
+  return { broadcast };
+}

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+*.local
+.env
+.env.*
+!.env.example
+*.db
+*.db-journal
+.DS_Store
+Thumbs.db
+apps/server/data/
+*.log
+.vite/
+coverage/

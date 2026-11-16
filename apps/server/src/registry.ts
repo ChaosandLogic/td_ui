@@ -1,0 +1,144 @@
+import type {
+  ConnectionHealth,
+  ParamDef,
+  ParamValue,
+  Plugin,
+  PluginStatus,
+} from "@handoff/shared";
+import { EventEmitter } from "node:events";
+
+export type RegistryEvents = {
+  schema: [];
+  paramChanged: [pluginId: string, name: string, value: ParamValue];
+  status: [];
+  health: [];
+  activeSource: [source: string | null];
+};
+
+export class Registry extends EventEmitter {
+  plugins = new Map<string, Plugin>();
+  activeSource: string | null = null;
+  health: ConnectionHealth = {
+    tdConnected: false,
+    oscReady: false,
+    lastTdHeartbeat: null,
+    previewFps: 0,
+    previewLastFrameAt: null,
+  };
+
+  private previewTimestamps: number[] = [];
+
+  setSchema(plugins: Plugin[], activeSource?: string | null) {
+    this.plugins.clear();
+    for (const p of plugins) {
+      this.plugins.set(p.id, structuredClone(p));
+    }
+    if (activeSource !== undefined) {
+      this.activeSource = activeSource;
+    }
+    this.emit("schema");
+  }
+
+  listPlugins(): Plugin[] {
+    return Array.from(this.plugins.values());
+  }
+
+  getPlugin(id: string): Plugin | undefined {
+    return this.plugins.get(id);
+  }
+
+  setParam(pluginId: string, name: string, value: ParamValue, emit = true) {
+    const plugin = this.plugins.get(pluginId);
+    if (!plugin) return false;
+    const param = plugin.params.find((p) => p.name === name);
+    if (!param) return false;
+    param.value = value;
+    if (emit) this.emit("paramChanged", pluginId, name, value);
+    return true;
+  }
+
+  getLookParams(): Array<{ pluginId: string; name: string; value: ParamValue }> {
+    const out: Array<{ pluginId: string; name: string; value: ParamValue }> = [];
+    for (const plugin of this.plugins.values()) {
+      for (const p of plugin.params) {
+        if (p.page === "Look") {
+          out.push({ pluginId: plugin.id, name: p.name, value: p.value });
+        }
+      }
+    }
+    return out;
+  }
+
+  getConfigParams(): Array<{ pluginId: string; name: string; value: ParamValue }> {
+    const out: Array<{ pluginId: string; name: string; value: ParamValue }> = [];
+    for (const plugin of this.plugins.values()) {
+      for (const p of plugin.params) {
+        if (p.page === "Config") {
+          out.push({ pluginId: plugin.id, name: p.name, value: p.value });
+        }
+      }
+    }
+    return out;
+  }
+
+  applyStatus(plugins: PluginStatus[], activeSource?: string | null) {
+    for (const ps of plugins) {
+      const plugin = this.plugins.get(ps.pluginId);
+      if (!plugin) continue;
+      for (const [name, value] of Object.entries(ps.values)) {
+        const param = plugin.params.find((p) => p.name === name);
+        if (param) param.value = value;
+      }
+    }
+    if (activeSource !== undefined) {
+      this.activeSource = activeSource;
+    }
+    this.emit("status");
+  }
+
+  setActiveSource(source: string | null) {
+    this.activeSource = source;
+    this.emit("activeSource", source);
+  }
+
+  setTdConnected(connected: boolean) {
+    this.health.tdConnected = connected;
+    if (connected) this.health.lastTdHeartbeat = Date.now();
+    this.emit("health");
+  }
+
+  setOscReady(ready: boolean) {
+    this.health.oscReady = ready;
+    this.emit("health");
+  }
+
+  heartbeat() {
+    this.health.lastTdHeartbeat = Date.now();
+    this.health.tdConnected = true;
+    this.emit("health");
+  }
+
+  notePreviewFrame() {
+    const now = Date.now();
+    this.health.previewLastFrameAt = now;
+    this.previewTimestamps.push(now);
+    this.previewTimestamps = this.previewTimestamps.filter((t) => now - t < 2000);
+    this.health.previewFps =
+      this.previewTimestamps.length > 1
+        ? Math.round((this.previewTimestamps.length / 2) * 10) / 10
+        : 0;
+  }
+
+  statusSnapshot(): PluginStatus[] {
+    return this.listPlugins().map((p) => ({
+      pluginId: p.id,
+      values: Object.fromEntries(
+        p.params.filter((x) => x.page === "Status").map((x) => [x.name, x.value]),
+      ),
+    }));
+  }
+
+  findParam(pluginId: string, name: string): ParamDef | undefined {
+    return this.plugins.get(pluginId)?.params.find((p) => p.name === name);
+  }
+}

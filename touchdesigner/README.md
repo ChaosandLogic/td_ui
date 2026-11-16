@@ -40,8 +40,9 @@ Extensions on a Base COMP do **not** load a `.py` path directly. They always poi
    - Point it at `HandoffBridgeExt.py`
    - Confirm the DAT contains `class HandoffBridgeExt:`
 4. On `handoffBridge` → **Extensions** page:
-   - Extension Object: `op('./extHandoffBridge')`
+   - Extension Object: `op('./extHandoffBridge').module.HandoffBridgeExt(me)`
    - Extension Name: `HandoffBridgeExt`
+   - (A bare `op('./extHandoffBridge')` is wrong — that exposes the Text DAT, not the class instance.)
 5. Re-init the extension after the DAT syncs.
 6. Inside the bridge, add the operators below.
 7. Call `op('handoffBridge').ext.HandoffBridgeExt.setup()` once.

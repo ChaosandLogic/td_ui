@@ -21,9 +21,15 @@ export class TdLink {
   ) {}
 
   register(app: FastifyInstance) {
-    app.get(config.tdWsPath, { websocket: true }, (socket) => {
+    const handler = (socket: WebSocket) => {
       this.attach(socket);
-    });
+    };
+    // Explicit path used by docs / custom clients
+    app.get(config.tdWsPath, { websocket: true }, handler);
+    // TouchDesigner WebSocket DAT connects to ws://host:port/ (no path)
+    if (config.tdWsPath !== "/") {
+      app.get("/", { websocket: true }, handler);
+    }
   }
 
   private attach(socket: WebSocket) {

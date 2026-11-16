@@ -238,14 +238,17 @@ def build(
     # --- Extensions page ---------------------------------------------------
     wired = False
     if getattr(bridge.par, "ext0object", None) is not None:
-        bridge.par.ext0object = "op('./extHandoffBridge')"
+        # Must be an instance expression — bare op('./dat') exposes the DAT, not the class
+        bridge.par.ext0object = "op('./extHandoffBridge').module.HandoffBridgeExt(me)"
         if getattr(bridge.par, "ext0name", None) is not None:
             bridge.par.ext0name = "HandoffBridgeExt"
         if getattr(bridge.par, "ext0promote", None) is not None:
             bridge.par.ext0promote = True
         wired = True
     elif getattr(bridge.par, "extension1", None) is not None:
-        bridge.par.extension1 = ext_dat
+        bridge.par.extension1.expr = (
+            "op('./extHandoffBridge').module.HandoffBridgeExt(me)"
+        )
         if getattr(bridge.par, "extensionname1", None) is not None:
             bridge.par.extensionname1 = "HandoffBridgeExt"
         wired = True
@@ -253,7 +256,8 @@ def build(
     if not wired:
         print(
             "[handoff] WARNING: set Extension Object = op('./extHandoffBridge'), "
-            "Name = HandoffBridgeExt manually"
+            "Name = HandoffBridgeExt — Object must be "
+            "op('./extHandoffBridge').module.HandoffBridgeExt(me)"
         )
 
     reinit = getattr(bridge.par, "reinitextensions", None)
@@ -301,9 +305,9 @@ def build(
     parexec = _ensure(
         bridge,
         "parexec1",
+        "parameterexecuteDAT",
         "parexecDAT",
         "paramExecuteDAT",
-        "parameterExecuteDAT",
         required=False,
     )
     if parexec is not None:

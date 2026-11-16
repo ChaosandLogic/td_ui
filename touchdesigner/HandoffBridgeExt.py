@@ -54,23 +54,25 @@ class HandoffBridgeExt:
 
     # ------------------------------------------------------------------ setup
     def setup(self):
-        """Create recommended custom parameters on the bridge."""
+        """Create recommended custom parameters on the bridge (TD Page.append* API)."""
         page = self.ownerComp.appendCustomPage("Bridge")
-        for name, label, style, default in (
-            ("Serverhost", "Server Host", "Str", "127.0.0.1"),
-            ("Serverport", "Server Port", "Int", 8787),
-            ("Oscport", "OSC Port", "Int", 7000),
-            ("Previewfps", "Preview FPS", "Float", 15),
-            ("Previeww", "Preview Width", "Int", 640),
-            ("Pluginspath", "Plugins Path", "Str", "../plugins"),
-            ("Outputspath", "Outputs Path", "Str", "../outputs"),
-            ("Previewtop", "Preview TOP", "Str", "../switch1"),
-            ("Switchtop", "Switch TOP", "Str", "../switch1"),
-        ):
+        # (name, label, append_method, default)
+        specs = (
+            ("Serverhost", "Server Host", "appendStr", "127.0.0.1"),
+            ("Serverport", "Server Port", "appendInt", 8787),
+            ("Oscport", "OSC Port", "appendInt", 7000),
+            ("Previewfps", "Preview FPS", "appendFloat", 15),
+            ("Previeww", "Preview Width", "appendInt", 640),
+            ("Pluginspath", "Plugins Path", "appendStr", "../plugins"),
+            ("Outputspath", "Outputs Path", "appendStr", "../outputs"),
+            ("Previewtop", "Preview TOP", "appendStr", "../switch1"),
+            ("Switchtop", "Switch TOP", "appendStr", "../switch1"),
+        )
+        for name, label, method, default in specs:
             if hasattr(self.ownerComp.par, name):
                 continue
-            p = page.appendPar(name, label=label, style=style)
-            # TD version differences — best-effort defaults
+            append = getattr(page, method)
+            p = append(name, label=label)
             try:
                 p[0].default = default
                 p[0].val = default

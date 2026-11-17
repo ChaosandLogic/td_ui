@@ -23,7 +23,7 @@ body {
   border: 1px solid var(--mantine-color-dark-4);
 }
 
-.preview-wrap img {
+.preview-wrap canvas {
   width: 100%;
   height: 100%;
   object-fit: contain;

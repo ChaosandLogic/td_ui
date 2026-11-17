@@ -16,27 +16,61 @@ export function Preview({
   stream?: PreviewStream;
   label?: string;
 }) {
-  const imgRef = useRef<HTMLImageElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const { health } = useLive();
   const [hasFrame, setHasFrame] = useState(false);
-  const urlRef = useRef<string | null>(null);
 
   useEffect(() => {
     let closed = false;
     let retry: number | undefined;
     let ws: WebSocket | null = null;
+    let latest: ArrayBuffer | null = null;
+    let decoding = false;
+    let shown = false;
+
+    const paint = async () => {
+      if (decoding) return;
+      decoding = true;
+      try {
+        while (latest && !closed) {
+          const data = latest;
+          latest = null;
+          const bitmap = await createImageBitmap(
+            new Blob([data], { type: "image/jpeg" }),
+          );
+          if (closed) {
+            bitmap.close();
+            break;
+          }
+          const canvas = canvasRef.current;
+          if (canvas) {
+            if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+              canvas.width = bitmap.width;
+              canvas.height = bitmap.height;
+            }
+            canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+          }
+          bitmap.close();
+          if (!shown) {
+            shown = true;
+            setHasFrame(true);
+          }
+        }
+      } catch {
+        /* skip a corrupt frame and keep the last good one */
+      } finally {
+        decoding = false;
+      }
+      if (latest && !closed) void paint();
+    };
 
     const connect = () => {
       ws = new WebSocket(previewWsUrl(stream));
       ws.binaryType = "arraybuffer";
       ws.onmessage = (ev) => {
         if (!(ev.data instanceof ArrayBuffer)) return;
-        const blob = new Blob([ev.data], { type: "image/jpeg" });
-        const url = URL.createObjectURL(blob);
-        if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-        urlRef.current = url;
-        if (imgRef.current) imgRef.current.src = url;
-        setHasFrame(true);
+        latest = ev.data;
+        void paint();
       };
       ws.onclose = () => {
         if (!closed) retry = window.setTimeout(connect, 1500);
@@ -48,7 +82,6 @@ export function Preview({
       closed = true;
       if (retry) clearTimeout(retry);
       ws?.close();
-      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     };
   }, [stream]);
 
@@ -59,7 +92,7 @@ export function Preview({
 
   return (
     <div className="preview-wrap">
-      <img ref={imgRef} alt={label ?? `${stream} preview`} />
+      <canvas ref={canvasRef} aria-label={label ?? `${stream} preview`} />
       {!hasFrame && (
         <Center style={{ position: "absolute", inset: 0 }}>
           <Text c="dimmed" size="sm">

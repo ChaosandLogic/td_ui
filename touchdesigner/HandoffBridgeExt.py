@@ -1,4 +1,4 @@
-"""
+﻿"""
 HandoffBridge — TouchDesigner Python extension.
 
 Wire-up (extensions cannot point at a .py path directly):
@@ -9,8 +9,10 @@ Wire-up (extensions cannot point at a .py path directly):
 Expected network (siblings or children of the bridge):
   - plugins/   Base COMP — child COMPs are plugins (custom page Plugintype)
   - outputs/   Base COMP — child COMPs are outputs
-  - switch1    Switch TOP selecting active source (blend via lagged index)
-  - const_sourceIndex  Constant CHOP — target source index (lag → switch.index)
+  - switch1 / switchB   A/B Switch TOPs (no blend) selecting current / next source
+  - cross1              Cross TOP — dissolves A→B (driven by trigger_xfade)
+  - trigger_xfade       Trigger CHOP — xfade channel drives cross1.cross
+  - const_sourceIndex   Constant CHOP — target source index
   - preview_animation / preview_visualisation  Null TOPs for dual web previews
 
 Custom parameters on the bridge COMP (create manually or via setup()):
@@ -22,6 +24,10 @@ Custom parameters on the bridge COMP (create manually or via setup()):
   Previewtop (TOP)   Animation preview (default ../preview_animation)
   Visualisationtop (TOP)  Visualisation preview (default ../preview_visualisation)
   Sourceindexchop (CHOP/Str)  default ../const_sourceIndex
+  Switchbtop (Str)   default ../switchB
+  Crosstop (Str)     default ../cross1
+  Xfadetimer (Str)   default ../trigger_xfade  (Trigger CHOP)
+  Crossfadeseconds (Float) default 1
 """
 
 from __future__ import annotations
@@ -57,6 +63,7 @@ class HandoffBridgeExt:
         self._schema_sent = False
         # Which preview to encode: 0=animation, 1=visualisation, -1=none
         self._preview_stream = 0
+        self._xfading = False
 
     # ------------------------------------------------------------------ setup
     def setup(self):
@@ -73,7 +80,11 @@ class HandoffBridgeExt:
             ("Outputspath", "Outputs Path", "appendStr", "../outputs"),
             ("Previewtop", "Animation TOP", "appendStr", "../preview_animation"),
             ("Visualisationtop", "Visualisation TOP", "appendStr", "../preview_visualisation"),
-            ("Switchtop", "Switch TOP", "appendStr", "../switch1"),
+            ("Switchtop", "Switch A TOP", "appendStr", "../switch1"),
+            ("Switchbtop", "Switch B TOP", "appendStr", "../switchB"),
+            ("Crosstop", "Cross TOP", "appendStr", "../cross1"),
+            ("Xfadetimer", "Xfade Trigger", "appendStr", "../trigger_xfade"),
+            ("Crossfadeseconds", "Crossfade Seconds", "appendFloat", 1),
             ("Sourceindexchop", "Source Index CHOP", "appendStr", "../const_sourceIndex"),
         )
         for name, label, method, default in specs:
@@ -141,10 +152,34 @@ class HandoffBridgeExt:
         return self._resolve(default_path)
 
     def _switch_top(self):
+        """Bus A — currently showing source (integer index, no blend)."""
         return self._resolve(self._par("Switchtop", "../switch1"))
 
+    def _switch_b_top(self):
+        """Bus B — next source during an A→B crossfade."""
+        return self._resolve(self._par("Switchbtop", "../switchB"))
+
+    def _cross_top(self):
+        return self._resolve(self._par("Crosstop", "../cross1"))
+
+    def _xfade_trigger(self):
+        """Trigger CHOP whose channel (usually 'xfade') drives cross1.cross."""
+        return self._resolve(self._par("Xfadetimer", "../trigger_xfade"))
+
+    def _xfade_level(self, trig=None):
+        """Current 0..1 crossfade amount from the Trigger CHOP."""
+        trig = trig or self._xfade_trigger()
+        if trig is None or trig.numChans < 1:
+            return 0.0
+        try:
+            if "xfade" in trig.chans():
+                return float(trig["xfade"])
+            return float(trig[0])
+        except Exception:
+            return 0.0
+
     def _source_index_chop(self):
-        """Constant CHOP whose value is the target Switch index (pre-lag)."""
+        """Constant CHOP whose value is the target Switch index."""
         # CHOP custom par may eval to OP or empty; Str path also supported.
         p = getattr(self.ownerComp.par, "Sourceindexchop", None)
         if p is not None:
@@ -558,7 +593,23 @@ class HandoffBridgeExt:
           /ho/active/index <int>     — preferred (Switch TOP index)
           /ho/active/source <name>   — legacy plugin-id / TOP name
           /ho/preview/stream <int>   — 0=animation, 1=visualisation, -1=off
+
+        Dedupes identical messages in the same frame — oscin callbacks, DAT
+        Execute, and cook()/poll_osc can otherwise all fire once per packet.
         """
+        try:
+            frame = absTime.frame  # noqa: F821 — TD builtin
+        except Exception:
+            frame = time.time()
+        msg_key = (str(address), tuple(args))
+        if (
+            msg_key == getattr(self, "_last_osc_msg", None)
+            and frame == getattr(self, "_last_osc_frame", None)
+        ):
+            return
+        self._last_osc_msg = msg_key
+        self._last_osc_frame = frame
+
         parts = address.strip("/").split("/")
         if len(parts) < 2 or parts[0] != "ho":
             return
@@ -624,36 +675,181 @@ class HandoffBridgeExt:
         except Exception as e:
             print("[HandoffBridge] OSC apply failed:", e)
 
+    def _switch_index_value(self, switch):
+        if switch is None:
+            return None
+        try:
+            return int(round(float(switch.par.index.eval())))
+        except Exception:
+            return None
+
+    def _configure_xfade_trigger(self, trig):
+        """Attack length = Crossfadeseconds; hold at 1 until we resetpulse."""
+        secs = float(self._par("Crossfadeseconds", 1) or 1)
+        if secs < 0.05:
+            secs = 0.05
+        try:
+            if hasattr(trig.par, "attack"):
+                trig.par.attack = secs
+            if hasattr(trig.par, "attackunit"):
+                trig.par.attackunit = "seconds"
+            if hasattr(trig.par, "ashape"):
+                trig.par.ashape = "linear"
+            if hasattr(trig.par, "peak"):
+                trig.par.peak = 1
+            if hasattr(trig.par, "peaklen"):
+                trig.par.peaklen = 0
+            if hasattr(trig.par, "decay"):
+                trig.par.decay = 0
+            if hasattr(trig.par, "sustain"):
+                trig.par.sustain = 1
+            if hasattr(trig.par, "minsustain"):
+                trig.par.minsustain = 9999
+            if hasattr(trig.par, "minsustainunit"):
+                trig.par.minsustainunit = "seconds"
+            if hasattr(trig.par, "release"):
+                trig.par.release = 0
+            if hasattr(trig.par, "multitrigger"):
+                trig.par.multitrigger = "restart"
+            if hasattr(trig.par, "channame") and trig.par.channame.enable:
+                trig.par.channame = "xfade"
+            if hasattr(trig.par, "timeslice"):
+                trig.par.timeslice = True
+        except Exception as e:
+            print("[HandoffBridge] configure trigger_xfade failed:", e)
+
+    def _start_xfade(self):
+        """Pulse trigger_xfade so Cross goes 0→1 over Crossfadeseconds."""
+        trig = self._xfade_trigger()
+        if trig is None:
+            print("[HandoffBridge] trigger_xfade missing; set Bridge.Xfadetimer")
+            self._xfading = False
+            return False
+        try:
+            self._configure_xfade_trigger(trig)
+            # Do NOT resetpulse here — same-frame reset+trigger often no-ops.
+            # multitrigger=restart restarts a mid-fade; idle-at-0 just fires.
+            if hasattr(trig.par, "trigger"):
+                trig.par.trigger.pulse()
+            self._xfading = True
+            return True
+        except Exception as e:
+            print("[HandoffBridge] start xfade failed:", e)
+            self._xfading = False
+            return False
+
+    def _complete_xfade(self):
+        """Snap A to B and reset trigger to 0 (A==B so image stays put)."""
+        switch_a = self._switch_top()
+        switch_b = self._switch_b_top()
+        trig = self._xfade_trigger()
+        try:
+            if switch_a is not None and switch_b is not None:
+                switch_a.par.index = self._switch_index_value(switch_b)
+            if trig is not None and hasattr(trig.par, "resetpulse"):
+                trig.par.resetpulse.pulse()
+        except Exception as e:
+            print("[HandoffBridge] complete xfade failed:", e)
+        self._xfading = False
+
+    def _poll_xfade(self):
+        """Finish A/B dissolve when trigger_xfade reaches ~1."""
+        trig = self._xfade_trigger()
+        if trig is None:
+            self._xfading = False
+            return
+        # Recover if extension reloaded mid-fade: A!=B still needs a snap.
+        switch_a = self._switch_top()
+        switch_b = self._switch_b_top()
+        a = self._switch_index_value(switch_a)
+        b = self._switch_index_value(switch_b)
+        pending = self._xfading or (
+            a is not None and b is not None and a != b
+        )
+        if not pending:
+            return
+        if self._xfade_level(trig) >= 0.999:
+            self._complete_xfade()
+
     def set_active_source_index(self, index):
         """
-        Set target source index on const_sourceIndex (not switch1 directly).
-        Wire: const_sourceIndex → lagCHOP → switch1.index with Blend between Inputs.
+        Crossfade to a new source index via switch1 (A) → switchB (B) → cross1.
+        Only A and B are mixed — no intermediate switch inputs appear.
         """
-        switch = self._switch_top()
+        switch_a = self._switch_top()
+        switch_b = self._switch_b_top()
         try:
             index = int(index)
         except (TypeError, ValueError):
             return
-        if switch is not None:
-            if index < 0 or index >= len(switch.inputs) or not switch.inputs[index]:
+        ref = switch_a or switch_b
+        if ref is not None:
+            if index < 0 or index >= len(ref.inputs) or not ref.inputs[index]:
                 return
         if not self._set_source_index_value(index):
             print("[HandoffBridge] Source Index CHOP missing; set Bridge.Sourceindexchop")
             return
-        plugin_id = None
-        if switch is not None and 0 <= index < len(switch.inputs) and switch.inputs[index]:
-            plugin_id = self._plugin_id_for_op(switch.inputs[index]) or switch.inputs[index].name
-        self.send_json(
-            {
-                "type": "activeSource",
-                "source": plugin_id,
-                "ts": time.time(),
-            }
-        )
+
+        current_a = self._switch_index_value(switch_a)
+        current_b = self._switch_index_value(switch_b)
+
+        def _notify():
+            plugin_id = None
+            if ref is not None and 0 <= index < len(ref.inputs) and ref.inputs[index]:
+                plugin_id = (
+                    self._plugin_id_for_op(ref.inputs[index]) or ref.inputs[index].name
+                )
+            self.send_json(
+                {"type": "activeSource", "source": plugin_id, "ts": time.time()}
+            )
+
+        # Idle and already showing this source.
+        if current_a == index and not self._xfading:
+            if switch_b is not None and current_b != index:
+                try:
+                    switch_b.par.index = index
+                except Exception:
+                    pass
+            _notify()
+            return
+
+        # Already crossfading toward this index — ignore duplicate OSC/UI events.
+        # (Without this, a second call snaps A←B and aborts the dissolve.)
+        if self._xfading and current_b == index:
+            _notify()
+            return
+
+        # Mid-fade cut to a *different* target: finish previous dissolve (A←B),
+        # then start a new dissolve to the new B.
+        if self._xfading and switch_a is not None and switch_b is not None:
+            try:
+                switch_a.par.index = current_b
+            except Exception:
+                pass
+
+        if switch_b is not None:
+            try:
+                switch_b.par.index = index
+            except Exception as e:
+                print("[HandoffBridge] set switchB failed:", e)
+                return
+
+        # Same A and B already — snap without a fade
+        if self._switch_index_value(switch_a) == index:
+            if switch_a is not None:
+                switch_a.par.index = index
+            trig = self._xfade_trigger()
+            if trig is not None and hasattr(trig.par, "resetpulse"):
+                trig.par.resetpulse.pulse()
+            self._xfading = False
+        else:
+            self._start_xfade()
+
+        _notify()
 
     def set_active_source(self, name):
         """Legacy: select by plugin COMP id (or exact TOP name). Prefer index."""
-        switch = self._switch_top()
+        switch = self._switch_top() or self._switch_b_top()
         if switch is None:
             return
         for i, inp in enumerate(switch.inputs):
@@ -674,6 +870,64 @@ class HandoffBridgeExt:
         self._connected = False
         self._schema_sent = False
 
+    def apply_ramp_keys(self, keys, operand=None):
+        """
+        Write colour ramp keys into ../colourRamp_keys (pos r g b a),
+        keep colourRamp.par.dat pointed at that table, and optionally
+        set compColour mode: off (bypass), add, or multiply.
+        """
+        parent = self.ownerComp.parent()
+        keys_dat = None
+        ramp = None
+        comp = None
+        if parent is not None:
+            keys_dat = parent.op("colourRamp_keys")
+            ramp = parent.op("colourRamp")
+            comp = parent.op("compColour")
+        if keys_dat is None:
+            keys_dat = self.ownerComp.op("../colourRamp_keys")
+        if ramp is None:
+            ramp = self.ownerComp.op("../colourRamp")
+        if comp is None:
+            comp = self.ownerComp.op("../compColour")
+        if keys_dat is None:
+            print("[HandoffBridge] colourRamp_keys missing")
+            return False
+        try:
+            rows = [["pos", "r", "g", "b", "a"]]
+            for k in keys or []:
+                rows.append(
+                    [
+                        str(float(k.get("pos", 0))),
+                        str(float(k.get("r", 0))),
+                        str(float(k.get("g", 0))),
+                        str(float(k.get("b", 0))),
+                        str(float(k.get("a", 1))),
+                    ]
+                )
+            if len(rows) < 3:
+                rows = [
+                    ["pos", "r", "g", "b", "a"],
+                    ["0", "0", "0", "0", "1"],
+                    ["1", "1", "1", "1", "1"],
+                ]
+            keys_dat.clear()
+            keys_dat.appendRows(rows)
+            if ramp is not None and hasattr(ramp.par, "dat"):
+                ramp.par.dat = keys_dat.path
+            if comp is not None and operand in ("off", "add", "multiply"):
+                # Bypass passes input 0 (effect) through — colour has no effect.
+                if operand == "off":
+                    comp.bypass = True
+                else:
+                    comp.bypass = False
+                    if hasattr(comp.par, "operand"):
+                        comp.par.operand = operand
+            return True
+        except Exception as e:
+            print("[HandoffBridge] apply_ramp_keys failed:", e)
+            return False
+
     def onWSReceiveText(self, message):
         try:
             msg = json.loads(message)
@@ -683,11 +937,13 @@ class HandoffBridgeExt:
             self.send_schema()
         elif msg.get("type") == "ping":
             self.send_heartbeat()
+        elif msg.get("type") == "setRampKeys":
+            self.apply_ramp_keys(msg.get("keys") or [], msg.get("operand"))
         elif msg.get("type") == "setPreviewStream":
             stream = msg.get("stream")
-            if stream == "visualisation":
+            if stream in (1, "1", "visualisation"):
                 self.set_preview_stream(1)
-            elif stream == "animation":
+            elif stream in (0, "0", "animation"):
                 self.set_preview_stream(0)
             else:
                 self.set_preview_stream(-1)
@@ -767,6 +1023,7 @@ class HandoffBridgeExt:
         """Call from Execute DAT Frame Start each frame."""
         now = time.time()
         self.poll_osc()
+        self._poll_xfade()
         if self._connected and now - self._last_status >= 1.0:
             self.send_status()
             self.send_heartbeat()

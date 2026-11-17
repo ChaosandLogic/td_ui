@@ -12,6 +12,7 @@ import type {
   ConnectionHealth,
   ParamValue,
   Plugin,
+  PlaylistPlaybackState,
   ScheduleState,
   ServerToBrowserMessage,
 } from "@handoff/shared";
@@ -21,6 +22,7 @@ type LiveState = {
   activeSource: string | null;
   health: ConnectionHealth;
   schedule: ScheduleState | null;
+  playlist: PlaylistPlaybackState | null;
   connected: boolean;
   setParam: (pluginId: string, name: string, value: ParamValue) => void;
   setActiveSource: (source: string) => void;
@@ -49,6 +51,7 @@ export function LiveStoreProvider({ children }: { children: ReactNode }) {
   const [activeSource, setActiveSourceState] = useState<string | null>(null);
   const [health, setHealth] = useState<ConnectionHealth>(defaultHealth);
   const [schedule, setSchedule] = useState<ScheduleState | null>(null);
+  const [playlist, setPlaylist] = useState<PlaylistPlaybackState | null>(null);
   const [connected, setConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const throttleRef = useRef<Map<string, number>>(new Map());
@@ -179,6 +182,9 @@ export function LiveStoreProvider({ children }: { children: ReactNode }) {
             case "schedule":
               setSchedule(msg.state);
               break;
+            case "playlist":
+              setPlaylist(msg.state);
+              break;
             case "activeSource":
               setActiveSourceState(msg.source);
               break;
@@ -203,6 +209,7 @@ export function LiveStoreProvider({ children }: { children: ReactNode }) {
       activeSource,
       health,
       schedule,
+      playlist,
       connected,
       setParam,
       setActiveSource,
@@ -213,6 +220,7 @@ export function LiveStoreProvider({ children }: { children: ReactNode }) {
       activeSource,
       health,
       schedule,
+      playlist,
       connected,
       setParam,
       setActiveSource,

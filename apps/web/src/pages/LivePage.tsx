@@ -11,6 +11,8 @@ import {
   Title,
 } from "@mantine/core";
 import { Preview, type PreviewStream } from "../components/Preview";
+import { ColourRampEditor } from "../components/ColourRampEditor";
+import { LookPresetsPanel } from "../components/LookPresetsPanel";
 import { ParamControl } from "../components/ParamControl";
 import { PageHeader } from "../components/PageHeader";
 import { useLive } from "../store/LiveStore";
@@ -34,7 +36,7 @@ export function LivePage() {
     <>
       <PageHeader
         title="Live"
-        subtitle="Tune looks and preview the active source in real time."
+        subtitle="Tune the look, watch the preview, then save it as a preset."
       />
 
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
@@ -51,11 +53,9 @@ export function LivePage() {
               ]}
             />
           </Group>
-          <Preview
-            key={previewStream}
-            stream={previewStream}
-            label={previewStream}
-          />
+          <Preview stream={previewStream} label={previewStream} />
+          <Divider my="md" />
+          <ColourRampEditor />
         </Paper>
 
         <Paper>
@@ -120,6 +120,10 @@ export function LivePage() {
                 )}
               </Stack>
             </div>
+
+            <Divider />
+
+            <LookPresetsPanel />
           </Stack>
         </Paper>
       </SimpleGrid>

@@ -11,6 +11,8 @@ const STREAM_IDS: Record<number, PreviewStream> = {
 export class PreviewRelay {
   private clients = new Map<PreviewStream, Set<WebSocket>>();
   private onDemand: ((stream: PreviewStream | null) => void) | null = null;
+  /** Most recently subscribed stream — wins when both briefly coexist during UI remount. */
+  private lastSubscribed: PreviewStream | null = null;
 
   /** Called whenever the set of subscribed preview streams changes. */
   setDemandHandler(handler: (stream: PreviewStream | null) => void) {
@@ -22,13 +24,17 @@ export class PreviewRelay {
     const hasV = (this.clients.get("visualisation")?.size ?? 0) > 0;
     if (hasA && !hasV) return "animation";
     if (hasV && !hasA) return "visualisation";
-    if (hasA) return "animation";
-    if (hasV) return "visualisation";
+    if (hasA && hasV) return this.lastSubscribed ?? "animation";
     return null;
   }
 
   private notifyDemand() {
     this.onDemand?.(this.desiredStream());
+  }
+
+  /** Re-push current demand (e.g. after TD reconnects). */
+  refreshDemand() {
+    this.notifyDemand();
   }
 
   addClient(socket: WebSocket, stream: PreviewStream = "animation") {
@@ -38,6 +44,7 @@ export class PreviewRelay {
       this.clients.set(stream, set);
     }
     set.add(socket);
+    this.lastSubscribed = stream;
     this.notifyDemand();
     socket.on("close", () => {
       set!.delete(socket);

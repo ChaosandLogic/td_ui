@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type {
+  ColourRampKey,
+  ColourRampOperand,
   CreatePreset,
   Preset,
   PresetParam,
@@ -10,6 +12,22 @@ import type { Db } from "../db/index.js";
 import { schema } from "../db/index.js";
 import type { Registry } from "../registry.js";
 import type { OscSender } from "../td/osc.js";
+import type { ColourRampService } from "./colourRamps.js";
+
+function parseRampKeys(raw: string | null | undefined): ColourRampKey[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as ColourRampKey[];
+    return Array.isArray(parsed) && parsed.length >= 2 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseRampOperand(raw: string | null | undefined): ColourRampOperand | null {
+  if (raw === "add" || raw === "multiply" || raw === "off") return raw;
+  return null;
+}
 
 function rowToPreset(row: typeof schema.presets.$inferSelect): Preset {
   return {
@@ -17,17 +35,25 @@ function rowToPreset(row: typeof schema.presets.$inferSelect): Preset {
     name: row.name,
     activeSource: row.activeSource,
     params: JSON.parse(row.paramsJson) as PresetParam[],
+    rampKeys: parseRampKeys(row.rampKeysJson),
+    rampOperand: parseRampOperand(row.rampOperand),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
 }
 
 export class PresetService {
+  private colourRamps: ColourRampService | null = null;
+
   constructor(
     private db: Db,
     private registry: Registry,
     private osc: OscSender,
   ) {}
+
+  setColourRampService(service: ColourRampService) {
+    this.colourRamps = service;
+  }
 
   list(): Preset[] {
     return this.db.select().from(schema.presets).all().map(rowToPreset);
@@ -52,11 +78,27 @@ export class PresetService {
       input.activeSource !== undefined
         ? input.activeSource
         : this.registry.activeSource;
+    const fromLive = input.fromCurrent || !input.params;
+    const live = fromLive ? this.colourRamps?.getCurrent() : null;
+    const rampKeys =
+      input.rampKeys !== undefined
+        ? input.rampKeys
+        : fromLive
+          ? (live?.keys ?? null)
+          : null;
+    const rampOperand =
+      input.rampOperand !== undefined
+        ? input.rampOperand
+        : fromLive
+          ? (live?.operand ?? null)
+          : null;
     const preset: Preset = {
       id: nanoid(),
       name: input.name,
       activeSource: activeSource ?? null,
       params,
+      rampKeys,
+      rampOperand,
       createdAt: now,
       updatedAt: now,
     };
@@ -67,6 +109,8 @@ export class PresetService {
         name: preset.name,
         activeSource: preset.activeSource,
         paramsJson: JSON.stringify(preset.params),
+        rampKeysJson: preset.rampKeys ? JSON.stringify(preset.rampKeys) : null,
+        rampOperand: preset.rampOperand,
         createdAt: preset.createdAt,
         updatedAt: preset.updatedAt,
       })
@@ -83,6 +127,9 @@ export class PresetService {
       activeSource:
         input.activeSource !== undefined ? input.activeSource : existing.activeSource,
       params: input.params ?? existing.params,
+      rampKeys: input.rampKeys !== undefined ? input.rampKeys : existing.rampKeys,
+      rampOperand:
+        input.rampOperand !== undefined ? input.rampOperand : existing.rampOperand,
       updatedAt: new Date().toISOString(),
     };
     this.db
@@ -91,6 +138,8 @@ export class PresetService {
         name: updated.name,
         activeSource: updated.activeSource,
         paramsJson: JSON.stringify(updated.params),
+        rampKeysJson: updated.rampKeys ? JSON.stringify(updated.rampKeys) : null,
+        rampOperand: updated.rampOperand,
         updatedAt: updated.updatedAt,
       })
       .where(eq(schema.presets.id, id))
@@ -119,6 +168,12 @@ export class PresetService {
     for (const p of preset.params) {
       this.registry.setParam(p.pluginId, p.name, p.value, true);
       this.osc.sendParam(p.pluginId, p.name, p.value);
+    }
+    if (this.colourRamps && (preset.rampKeys || preset.rampOperand)) {
+      this.colourRamps.setCurrent({
+        ...(preset.rampKeys ? { keys: preset.rampKeys } : {}),
+        ...(preset.rampOperand ? { operand: preset.rampOperand } : {}),
+      });
     }
     return preset;
   }

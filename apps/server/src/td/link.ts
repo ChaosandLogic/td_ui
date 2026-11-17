@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import {
   TdToServerMessageSchema,
+  type ColourRampState,
   type TdToServerMessage,
 } from "@handoff/shared";
 import { config } from "../config.js";
@@ -12,6 +13,7 @@ import type { ConfigStore } from "../services/configStore.js";
 
 export class TdLink {
   private socket: WebSocket | null = null;
+  private onConnected: (() => void) | null = null;
 
   constructor(
     private registry: Registry,
@@ -19,6 +21,11 @@ export class TdLink {
     private preview: PreviewRelay,
     private configStore: ConfigStore,
   ) {}
+
+  /** Called after the TD socket opens (and after hello is sent). */
+  setOnConnected(handler: () => void) {
+    this.onConnected = handler;
+  }
 
   register(app: FastifyInstance) {
     const handler = (socket: WebSocket) => {
@@ -73,8 +80,9 @@ export class TdLink {
       console.warn("[td] socket error", err.message);
     });
 
-    // Ask bridge to resend schema
+    // Ask bridge to resend schema, then reapply live colour ramp
     this.sendJson({ type: "hello", ts: Date.now() });
+    this.onConnected?.();
   }
 
   private handleMessage(msg: TdToServerMessage) {
@@ -101,6 +109,22 @@ export class TdLink {
   sendJson(payload: unknown) {
     if (!this.socket || this.socket.readyState !== this.socket.OPEN) return;
     this.socket.send(JSON.stringify(payload));
+  }
+
+  sendRampState(state: ColourRampState) {
+    this.sendJson({
+      type: "setRampKeys",
+      keys: state.keys,
+      operand: state.operand,
+    });
+  }
+
+  /** Ask TD which preview JPEG to encode (WS fallback alongside OSC). */
+  sendPreviewStream(stream: "animation" | "visualisation" | null) {
+    this.sendJson({
+      type: "setPreviewStream",
+      stream: stream === null ? "off" : stream,
+    });
   }
 
   get connected() {

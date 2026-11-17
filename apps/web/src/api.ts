@@ -1,10 +1,20 @@
 import type {
+  ColourRamp,
+  ColourRampKey,
+  ColourRampOperand,
+  ColourRampState,
+  CreateColourRamp,
+  CreatePlaylist,
   CreatePreset,
   CreateSchedule,
+  Playlist,
+  PlaylistPlaybackState,
   Preset,
   ScheduleRule,
   ScheduleState,
   SystemStatus,
+  UpdateColourRamp,
+  UpdatePlaylist,
   UpdatePreset,
   UpdateSchedule,
   Plugin,
@@ -67,6 +77,91 @@ export const api = {
   recallPreset: (id: string) =>
     json<Preset>(fetch(`/api/presets/${id}/recall`, { method: "POST" })),
 
+  colourRamp: () => json<ColourRampState>(fetch("/api/colour-ramp")),
+
+  setColourRamp: (body: {
+    keys?: ColourRampKey[];
+    operand?: ColourRampOperand;
+  }) =>
+    json<ColourRampState>(
+      fetch("/api/colour-ramp", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    ),
+
+  colourRamps: () =>
+    json<{ ramps: ColourRamp[] }>(fetch("/api/colour-ramps")),
+
+  createColourRamp: (body: CreateColourRamp) =>
+    json<ColourRamp>(
+      fetch("/api/colour-ramps", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    ),
+
+  updateColourRamp: (id: string, body: UpdateColourRamp) =>
+    json<ColourRamp>(
+      fetch(`/api/colour-ramps/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    ),
+
+  deleteColourRamp: (id: string) =>
+    json(fetch(`/api/colour-ramps/${id}`, { method: "DELETE" })),
+
+  recallColourRamp: (id: string) =>
+    json<ColourRamp>(fetch(`/api/colour-ramps/${id}/recall`, { method: "POST" })),
+
+  playlists: () => json<{ playlists: Playlist[] }>(fetch("/api/playlists")),
+
+  createPlaylist: (body: CreatePlaylist) =>
+    json<Playlist>(
+      fetch("/api/playlists", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    ),
+
+  updatePlaylist: (id: string, body: UpdatePlaylist) =>
+    json<Playlist>(
+      fetch(`/api/playlists/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    ),
+
+  deletePlaylist: (id: string) =>
+    json(fetch(`/api/playlists/${id}`, { method: "DELETE" })),
+
+  playPlaylist: (id: string) =>
+    json<PlaylistPlaybackState>(fetch(`/api/playlists/${id}/play`, { method: "POST" })),
+
+  pausePlaylist: () =>
+    json<PlaylistPlaybackState>(fetch("/api/playlists/pause", { method: "POST" })),
+
+  resumePlaylist: () =>
+    json<PlaylistPlaybackState>(fetch("/api/playlists/resume", { method: "POST" })),
+
+  stopPlaylist: () =>
+    json<PlaylistPlaybackState>(fetch("/api/playlists/stop", { method: "POST" })),
+
+  nextPlaylistItem: () =>
+    json<PlaylistPlaybackState>(fetch("/api/playlists/next", { method: "POST" })),
+
+  prevPlaylistItem: () =>
+    json<PlaylistPlaybackState>(fetch("/api/playlists/prev", { method: "POST" })),
+
+  playlistPlayback: () =>
+    json<PlaylistPlaybackState>(fetch("/api/playlists/playback")),
+
   schedules: () =>
     json<{ rules: ScheduleRule[]; state: ScheduleState }>(fetch("/api/schedules")),
 
@@ -97,6 +192,15 @@ export const api = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ presetId }),
+      }),
+    ),
+
+  setBaselinePlaylist: (playlistId: string | null) =>
+    json<{ ok: true; state: ScheduleState }>(
+      fetch("/api/schedules/baseline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playlistId }),
       }),
     ),
 

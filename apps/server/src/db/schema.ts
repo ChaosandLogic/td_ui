@@ -5,6 +5,26 @@ export const presets = sqliteTable("presets", {
   name: text("name").notNull(),
   activeSource: text("active_source"),
   paramsJson: text("params_json").notNull().default("[]"),
+  rampKeysJson: text("ramp_keys_json"),
+  rampOperand: text("ramp_operand"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const colourRamps = sqliteTable("colour_ramps", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  keysJson: text("keys_json").notNull().default("[]"),
+  operand: text("operand").notNull().default("add"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const playlists = sqliteTable("playlists", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  loop: integer("loop").notNull().default(1),
+  itemsJson: text("items_json").notNull().default("[]"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -12,8 +32,15 @@ export const presets = sqliteTable("presets", {
 export const schedules = sqliteTable("schedules", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  presetId: text("preset_id").notNull(),
-  daysJson: text("days_json").notNull(),
+  targetType: text("target_type").notNull().default("playlist"),
+  presetId: text("preset_id"),
+  playlistId: text("playlist_id"),
+  /** once | daily | weekly */
+  repeat: text("repeat").notNull().default("once"),
+  /** YYYY-MM-DD — required when repeat is once. */
+  date: text("date"),
+  /** Weekday list (Sun=0) — used when repeat is weekly. */
+  daysJson: text("days_json").notNull().default("[]"),
   startTime: text("start_time").notNull(),
   endTime: text("end_time").notNull(),
   priority: integer("priority").notNull().default(0),

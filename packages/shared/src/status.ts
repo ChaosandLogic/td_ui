@@ -27,10 +27,26 @@ export const SystemStatusSchema = z.object({
     .object({
       activeRuleId: z.string().nullable(),
       activePresetId: z.string().nullable(),
+      activePlaylistId: z.string().nullable().optional(),
       nextRuleId: z.string().nullable(),
       nextAt: z.string().nullable(),
       overrideUntil: z.string().nullable(),
       fallbackPresetId: z.string().nullable(),
+      baselinePlaylistId: z.string().nullable().optional(),
+    })
+    .optional(),
+  playlist: z
+    .object({
+      status: z.enum(["idle", "playing", "paused"]),
+      playlistId: z.string().nullable(),
+      playlistName: z.string().nullable(),
+      itemIndex: z.number().int().nullable(),
+      itemId: z.string().nullable(),
+      presetId: z.string().nullable(),
+      itemCount: z.number().int().nullable(),
+      itemStartedAt: z.string().nullable(),
+      endsAt: z.string().nullable(),
+      remainingMs: z.number().nullable(),
     })
     .optional(),
 });

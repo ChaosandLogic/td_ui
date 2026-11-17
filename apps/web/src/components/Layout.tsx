@@ -16,12 +16,14 @@ import {
   IconAdjustments,
   IconActivity,
   IconBookmark,
+  IconPlaylist,
 } from "@tabler/icons-react";
 import { useLive } from "../store/LiveStore";
 
 const links = [
   { to: "/", label: "Live", icon: IconBroadcast, end: true },
   { to: "/presets", label: "Presets", icon: IconBookmark },
+  { to: "/playlists", label: "Playlists", icon: IconPlaylist },
   { to: "/schedule", label: "Schedule", icon: IconCalendarEvent },
   { to: "/config", label: "Config", icon: IconAdjustments },
   { to: "/status", label: "Status", icon: IconActivity },
@@ -67,9 +69,9 @@ export function Layout() {
       <AppShell.Navbar p="md">
         <AppShell.Section>
           <Title order={2} fw={700} style={{ letterSpacing: "-0.03em" }}>
-            Hand
+            Touch{" "}
             <Text span c="teal" inherit>
-              off
+              Manager
             </Text>
           </Title>
         </AppShell.Section>

@@ -7,6 +7,7 @@ import {
   IconDeviceDesktop,
   IconPlayerPlay,
   IconCalendarEvent,
+  IconPlaylist,
 } from "@tabler/icons-react";
 import { PageHeader } from "../components/PageHeader";
 import { useLive } from "../store/LiveStore";
@@ -40,10 +41,16 @@ function MetricCard({
 }
 
 export function StatusPage() {
-  const { plugins, health, schedule, connected, activeSource } = useLive();
+  const { plugins, health, schedule, playlist, connected, activeSource } = useLive();
   const statusPlugins = plugins.filter((p) =>
     p.params.some((x) => x.page === "Status"),
   );
+  const playlistLabel =
+    playlist?.status === "idle"
+      ? "Idle"
+      : playlist?.playlistName
+        ? `${playlist.playlistName} (${playlist.status})`
+        : playlist?.status ?? "—";
 
   return (
     <>
@@ -94,6 +101,12 @@ export function StatusPage() {
           value={schedule?.activePresetId ?? "—"}
           color="gray"
           icon={<IconCalendarEvent size={16} />}
+        />
+        <MetricCard
+          label="Playlist"
+          value={playlistLabel}
+          color="gray"
+          icon={<IconPlaylist size={16} />}
         />
       </SimpleGrid>
 

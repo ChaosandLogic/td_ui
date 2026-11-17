@@ -1,4 +1,4 @@
-# Handoff — TouchDesigner Web UI
+# Touch Manager — TouchDesigner Web UI
 
 Content management, show control, and monitoring for permanent TouchDesigner installations.
 

@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Button,
   Chip,
   Group,
   NumberInput,
   Paper,
+  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
@@ -14,22 +15,38 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
-import { TimeInput } from "@mantine/dates";
+import { DatePickerInput, TimeInput } from "@mantine/dates";
 import { notifications } from "@mantine/notifications";
+import dayjs from "dayjs";
+import type { ScheduleRepeat } from "@handoff/shared";
 import { api } from "../api";
 import { PageHeader } from "../components/PageHeader";
 import { useLive } from "../store/LiveStore";
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+function toDateString(value: Date | string | null): string | null {
+  if (!value) return null;
+  if (typeof value === "string") {
+    const m = /^(\d{4}-\d{2}-\d{2})/.exec(value);
+    return m ? m[1] : dayjs(value).isValid() ? dayjs(value).format("YYYY-MM-DD") : null;
+  }
+  return dayjs(value).isValid() ? dayjs(value).format("YYYY-MM-DD") : null;
+}
+
 export function SchedulePage() {
   const qc = useQueryClient();
   const { schedule: liveSchedule } = useLive();
   const { data } = useQuery({ queryKey: ["schedules"], queryFn: api.schedules });
-  const { data: presetsData } = useQuery({ queryKey: ["presets"], queryFn: api.presets });
+  const { data: playlistsData } = useQuery({
+    queryKey: ["playlists"],
+    queryFn: api.playlists,
+  });
 
   const [name, setName] = useState("");
-  const [presetId, setPresetId] = useState<string | null>(null);
+  const [playlistId, setPlaylistId] = useState<string | null>(null);
+  const [repeat, setRepeat] = useState<ScheduleRepeat>("once");
+  const [date, setDate] = useState<Date | null>(new Date());
   const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("17:00");
@@ -40,37 +57,125 @@ export function SchedulePage() {
 
   const state = liveSchedule ?? data?.state;
   const rules = data?.rules ?? [];
-  const presets = presetsData?.presets ?? [];
+  const playlists = playlistsData?.playlists ?? [];
+
+  const baselinePlaylist = playlists.find((p) => p.id === state?.baselinePlaylistId);
+  const onBaseline =
+    !state?.activeRuleId &&
+    !!state?.baselinePlaylistId &&
+    state.activePlaylistId === state.baselinePlaylistId;
+
+  const today = dayjs().format("YYYY-MM-DD");
+  const recurring = useMemo(
+    () => rules.filter((r) => r.repeat === "daily" || r.repeat === "weekly"),
+    [rules],
+  );
+  const upcomingOnce = useMemo(
+    () =>
+      [...rules]
+        .filter((r) => r.repeat === "once" && r.enabled && (r.date ?? "") >= today)
+        .sort((a, b) =>
+          (a.date ?? "") === (b.date ?? "")
+            ? a.startTime.localeCompare(b.startTime)
+            : (a.date ?? "").localeCompare(b.date ?? ""),
+        ),
+    [rules, today],
+  );
+  const pastOnce = useMemo(
+    () =>
+      [...rules]
+        .filter((r) => r.repeat === "once" && (!r.enabled || (r.date ?? "") < today))
+        .sort(
+          (a, b) =>
+            (b.date ?? "").localeCompare(a.date ?? "") ||
+            b.startTime.localeCompare(a.startTime),
+        ),
+    [rules, today],
+  );
 
   const create = useMutation({
-    mutationFn: () =>
-      api.createSchedule({
+    mutationFn: () => {
+      if (!playlistId) throw new Error("Playlist is required");
+      if (repeat === "once") {
+        const dateStr = toDateString(date);
+        if (!dateStr) throw new Error("Date is required");
+        return api.createSchedule({
+          name,
+          targetType: "playlist",
+          playlistId,
+          presetId: null,
+          repeat: "once",
+          date: dateStr,
+          days: [],
+          startTime,
+          endTime,
+          priority: Number(priority) || 0,
+          timezone,
+        });
+      }
+      if (repeat === "weekly") {
+        if (!days.length) throw new Error("Pick at least one day");
+        return api.createSchedule({
+          name,
+          targetType: "playlist",
+          playlistId,
+          presetId: null,
+          repeat: "weekly",
+          date: null,
+          days,
+          startTime,
+          endTime,
+          priority: Number(priority) || 0,
+          timezone,
+        });
+      }
+      return api.createSchedule({
         name,
-        presetId: presetId!,
-        days,
+        targetType: "playlist",
+        playlistId,
+        presetId: null,
+        repeat: "daily",
+        date: null,
+        days: [],
         startTime,
         endTime,
         priority: Number(priority) || 0,
         timezone,
-      }),
+      });
+    },
     onSuccess: () => {
       setName("");
+      setPlaylistId(null);
       void qc.invalidateQueries({ queryKey: ["schedules"] });
-      notifications.show({ color: "teal", message: "Schedule rule created" });
+      notifications.show({ color: "teal", message: "Playlist override scheduled" });
     },
+    onError: (err) =>
+      notifications.show({
+        color: "red",
+        message: err instanceof Error ? err.message : "Create failed",
+      }),
   });
 
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteSchedule(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["schedules"] });
-      notifications.show({ color: "red", message: "Rule deleted" });
+      notifications.show({ color: "red", message: "Override deleted" });
     },
   });
 
-  const setFallback = useMutation({
-    mutationFn: (id: string | null) => api.setFallback(id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["schedules"] }),
+  const setBaseline = useMutation({
+    mutationFn: (id: string | null) => api.setBaselinePlaylist(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["schedules"] });
+      void qc.invalidateQueries({ queryKey: ["playlists"] });
+      notifications.show({ color: "teal", message: "Main playlist updated" });
+    },
+    onError: (err) =>
+      notifications.show({
+        color: "red",
+        message: err instanceof Error ? err.message : "Could not set main playlist",
+      }),
   });
 
   const clearOverride = useMutation({
@@ -80,20 +185,97 @@ export function SchedulePage() {
 
   const activeRule = rules.find((r) => r.id === state?.activeRuleId);
   const nextRule = rules.find((r) => r.id === state?.nextRuleId);
-  const activePreset = presets.find((p) => p.id === state?.activePresetId);
+  const activePlaylist = playlists.find((p) => p.id === state?.activePlaylistId);
 
-  const timeline = useMemo(() => ({ hours: [0, 6, 12, 18] }), []);
+  const targetLabel = (rule: (typeof rules)[number]) => {
+    const pl = playlists.find((p) => p.id === rule.playlistId);
+    if (rule.targetType === "playlist" || rule.playlistId) {
+      return pl?.name ?? rule.playlistId ?? "—";
+    }
+    return `Preset · ${rule.presetId ?? "—"}`;
+  };
+
+  const formatWhen = (rule: (typeof rules)[number]) => {
+    const window = `${rule.startTime}–${rule.endTime}`;
+    if (rule.repeat === "daily") return `Daily · ${window}`;
+    if (rule.repeat === "weekly") {
+      const dayStr = rule.days.map((d) => DAY_LABELS[d]).join(" ");
+      return `Weekly · ${dayStr} · ${window}`;
+    }
+    const label = rule.date ? dayjs(rule.date).format("ddd D MMM YYYY") : "—";
+    return `Once · ${label} · ${window}`;
+  };
+
+  const nowPlayingTitle = (() => {
+    if (state?.overrideUntil) return "Manual override";
+    if (activeRule) return activeRule.name;
+    if (onBaseline) return baselinePlaylist?.name ?? "Main playlist";
+    return activePlaylist?.name ?? "Idle";
+  })();
+
+  const nowPlayingDetail = (() => {
+    if (activeRule) {
+      return `Scheduled playlist · ${activePlaylist?.name ?? "—"}`;
+    }
+    if (onBaseline) return "Main playlist (continuous)";
+    if (activePlaylist) return `Playlist · ${activePlaylist.name}`;
+    return "Set a main playlist to run continuously";
+  })();
+
+  const canCreate =
+    !!name &&
+    !!playlistId &&
+    !create.isPending &&
+    (repeat === "once"
+      ? !!toDateString(date)
+      : repeat === "weekly"
+        ? days.length > 0
+        : true);
 
   const toggleDay = (d: number) => {
-    setDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort()));
+    setDays((prev) =>
+      prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort((a, b) => a - b),
+    );
   };
+
+  const renderRuleRows = (list: typeof rules) =>
+    list.map((r) => (
+      <Table.Tr key={r.id}>
+        <Table.Td>{r.name}</Table.Td>
+        <Table.Td>
+          <Text size="sm">{targetLabel(r)}</Text>
+        </Table.Td>
+        <Table.Td>
+          <Text size="sm">{formatWhen(r)}</Text>
+        </Table.Td>
+        <Table.Td>{r.priority}</Table.Td>
+        <Table.Td>
+          <Button size="xs" color="red" variant="light" onClick={() => remove.mutate(r.id)}>
+            Delete
+          </Button>
+        </Table.Td>
+      </Table.Tr>
+    ));
 
   return (
     <>
       <PageHeader
         title="Schedule"
-        subtitle="Time-based preset recalls for permanent installs."
+        subtitle="A main playlist runs continuously. Playlist overrides can run once, daily, or weekly."
       />
+
+      <Paper mb="lg">
+        <Select
+          label="Main playlist"
+          description="Plays indefinitely. Loop is enabled automatically when selected."
+          clearable
+          placeholder="Select a playlist…"
+          data={playlists.map((p) => ({ value: p.id, label: p.name }))}
+          value={state?.baselinePlaylistId ?? null}
+          onChange={(v) => setBaseline.mutate(v)}
+          disabled={setBaseline.isPending}
+        />
+      </Paper>
 
       <SimpleGrid cols={{ base: 1, sm: 3 }} mb="lg" spacing="md">
         <Paper>
@@ -101,12 +283,15 @@ export function SchedulePage() {
             Now playing
           </Text>
           <Text fw={600} mt={4}>
-            {activeRule?.name ?? activePreset?.name ?? "Fallback / idle"}
+            {nowPlayingTitle}
+          </Text>
+          <Text size="sm" c="dimmed" mt={4}>
+            {nowPlayingDetail}
           </Text>
         </Paper>
         <Paper>
           <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
-            Next up
+            Next change
           </Text>
           <Text fw={600} mt={4} size="sm">
             {nextRule
@@ -116,7 +301,7 @@ export function SchedulePage() {
         </Paper>
         <Paper>
           <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
-            Override
+            Manual override
           </Text>
           <Text fw={600} mt={4} size="sm">
             {state?.overrideUntil
@@ -125,71 +310,77 @@ export function SchedulePage() {
           </Text>
           {state?.overrideUntil && (
             <Button size="xs" mt="sm" variant="light" onClick={() => clearOverride.mutate()}>
-              Clear override
+              Resume schedule
             </Button>
           )}
         </Paper>
       </SimpleGrid>
 
-      <Paper mb="lg">
-        <Title order={4} mb="sm">
-          Weekly overview
-        </Title>
-        <div className="week-grid">
-          <div />
-          {DAY_LABELS.map((d) => (
-            <div key={d} className="head">
-              {d}
-            </div>
-          ))}
-          {timeline.hours.map((h) => (
-            <Fragment key={`row-${h}`}>
-              <div className="time">{String(h).padStart(2, "0")}:00</div>
-              {DAY_LABELS.map((_, day) => {
-                const dayRules = rules.filter((r) => r.enabled && r.days.includes(day));
-                return (
-                  <div key={`${day}-${h}`} className="cell">
-                    {dayRules.map((r) => {
-                      const [sh] = r.startTime.split(":").map(Number);
-                      const [eh] = r.endTime.split(":").map(Number);
-                      const blockStart = h;
-                      const blockEnd = h + 6;
-                      if (eh <= blockStart || sh >= blockEnd) return null;
-                      const top = ((Math.max(sh, blockStart) - blockStart) / 6) * 100;
-                      const bottom = ((blockEnd - Math.min(eh, blockEnd)) / 6) * 100;
-                      return (
-                        <div
-                          key={r.id}
-                          className="block"
-                          style={{ top: `${top}%`, bottom: `${bottom}%` }}
-                          title={r.name}
-                        >
-                          {r.name}
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })}
-            </Fragment>
-          ))}
-        </div>
-      </Paper>
-
-      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md" mb="lg">
         <Paper>
           <Title order={4} mb="md">
-            Add rule
+            Schedule playlist override
           </Title>
           <Stack gap="sm">
             <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
             <Select
-              label="Preset"
+              label="Playlist"
               placeholder="Select…"
-              data={presets.map((p) => ({ value: p.id, label: p.name }))}
-              value={presetId}
-              onChange={setPresetId}
+              data={playlists.map((p) => ({ value: p.id, label: p.name }))}
+              value={playlistId}
+              onChange={setPlaylistId}
             />
+            <div>
+              <Text size="sm" fw={500} mb={6}>
+                Repeat
+              </Text>
+              <SegmentedControl
+                fullWidth
+                value={repeat}
+                onChange={(v) => setRepeat(v as ScheduleRepeat)}
+                data={[
+                  { label: "Once", value: "once" },
+                  { label: "Daily", value: "daily" },
+                  { label: "Weekly", value: "weekly" },
+                ]}
+              />
+            </div>
+            {repeat === "once" && (
+              <DatePickerInput
+                label="Date"
+                description="Runs once on this day"
+                value={date}
+                onChange={(v) => setDate(v as Date | null)}
+                valueFormat="DD MMM YYYY"
+                minDate={new Date()}
+              />
+            )}
+            {repeat === "weekly" && (
+              <div>
+                <Text size="sm" fw={500} mb={6}>
+                  Days
+                </Text>
+                <Group gap="xs">
+                  {DAY_LABELS.map((label, i) => (
+                    <Chip
+                      key={label}
+                      checked={days.includes(i)}
+                      onChange={() => toggleDay(i)}
+                      color="teal"
+                      variant="light"
+                      size="xs"
+                    >
+                      {label}
+                    </Chip>
+                  ))}
+                </Group>
+              </div>
+            )}
+            {repeat === "daily" && (
+              <Text size="sm" c="dimmed">
+                Runs every day in the selected timezone.
+              </Text>
+            )}
             <Group grow>
               <TimeInput
                 label="Start"
@@ -205,6 +396,7 @@ export function SchedulePage() {
             <Group grow>
               <NumberInput
                 label="Priority"
+                description="Higher wins if windows overlap"
                 value={priority}
                 onChange={setPriority}
               />
@@ -214,88 +406,85 @@ export function SchedulePage() {
                 onChange={(e) => setTimezone(e.currentTarget.value)}
               />
             </Group>
-            <div>
-              <Text size="sm" fw={500} mb={6}>
-                Days
-              </Text>
-              <Group gap="xs">
-                {DAY_LABELS.map((label, i) => (
-                  <Chip
-                    key={label}
-                    checked={days.includes(i)}
-                    onChange={() => toggleDay(i)}
-                    color="teal"
-                    variant="light"
-                    size="xs"
-                  >
-                    {label}
-                  </Chip>
-                ))}
-              </Group>
-            </div>
             <Button
-              disabled={!name || !presetId || !days.length || create.isPending}
+              disabled={!canCreate}
               loading={create.isPending}
               onClick={() => create.mutate()}
             >
-              Create rule
+              Add override
             </Button>
           </Stack>
         </Paper>
 
         <Paper>
-          <Title order={4} mb="md">
-            Rules
+          <Title order={4} mb="sm">
+            Recurring
           </Title>
-          <Select
-            label="Fallback preset"
-            mb="md"
-            clearable
-            placeholder="None"
-            data={presets.map((p) => ({ value: p.id, label: p.name }))}
-            value={state?.fallbackPresetId ?? null}
-            onChange={(v) => setFallback.mutate(v)}
-          />
+          <Text size="sm" c="dimmed" mb="md">
+            Daily and weekly playlist overrides.
+          </Text>
           <Table striped>
             <Table.Thead>
               <Table.Tr>
                 <Table.Th>Name</Table.Th>
+                <Table.Th>Playlist</Table.Th>
                 <Table.Th>When</Table.Th>
                 <Table.Th>Pri</Table.Th>
                 <Table.Th />
               </Table.Tr>
             </Table.Thead>
-            <Table.Tbody>
-              {rules.map((r) => (
-                <Table.Tr key={r.id}>
-                  <Table.Td>{r.name}</Table.Td>
-                  <Table.Td>
-                    <Text size="sm">
-                      {r.days.map((d) => DAY_LABELS[d]).join(" ")} {r.startTime}–{r.endTime}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>{r.priority}</Table.Td>
-                  <Table.Td>
-                    <Button
-                      size="xs"
-                      color="red"
-                      variant="light"
-                      onClick={() => remove.mutate(r.id)}
-                    >
-                      Delete
-                    </Button>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
+            <Table.Tbody>{renderRuleRows(recurring)}</Table.Tbody>
           </Table>
-          {!rules.length && (
+          {!recurring.length && (
             <Text c="dimmed" size="sm" mt="md">
-              No schedule rules yet.
+              No daily or weekly overrides yet.
             </Text>
           )}
         </Paper>
       </SimpleGrid>
+
+      <Paper mb="lg">
+        <Title order={4} mb="sm">
+          Upcoming one-offs
+        </Title>
+        <Table striped>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Name</Table.Th>
+              <Table.Th>Playlist</Table.Th>
+              <Table.Th>When</Table.Th>
+              <Table.Th>Pri</Table.Th>
+              <Table.Th />
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>{renderRuleRows(upcomingOnce)}</Table.Tbody>
+        </Table>
+        {!upcomingOnce.length && (
+          <Text c="dimmed" size="sm" mt="md">
+            No upcoming one-off overrides.
+          </Text>
+        )}
+      </Paper>
+
+      {pastOnce.length > 0 && (
+        <Paper>
+          <Title order={4} mb="sm">
+            Past one-offs
+          </Title>
+          <Table striped>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Name</Table.Th>
+                <Table.Th>Playlist</Table.Th>
+                <Table.Th>When</Table.Th>
+                <Table.Th>Pri</Table.Th>
+                <Table.Th />
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>{renderRuleRows(pastOnce)}</Table.Tbody>
+          </Table>
+        </Paper>
+      )}
     </>
   );
 }

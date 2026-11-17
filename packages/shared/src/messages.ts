@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ParamValue } from "./params.js";
 import { SchemaPayloadSchema } from "./plugins.js";
+import { PlaylistPlaybackStateSchema } from "./playlists.js";
 import { ScheduleStateSchema } from "./schedules.js";
 import { ConnectionHealthSchema, PluginStatusSchema } from "./status.js";
 
@@ -58,6 +59,10 @@ export const ServerToBrowserMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("schedule"),
     state: ScheduleStateSchema,
+  }),
+  z.object({
+    type: z.literal("playlist"),
+    state: PlaylistPlaybackStateSchema,
   }),
   z.object({
     type: z.literal("activeSource"),

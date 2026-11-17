@@ -3,6 +3,7 @@ import type { WebSocket } from "ws";
 import {
   BrowserToServerMessageSchema,
   type ParamValue,
+  type PlaylistPlaybackState,
   type ScheduleState,
   type ServerToBrowserMessage,
 } from "@handoff/shared";
@@ -12,6 +13,7 @@ import type { OscSender } from "../td/osc.js";
 import type { PreviewRelay } from "../td/preview.js";
 import type { ConfigStore } from "../services/configStore.js";
 import type { Scheduler } from "../scheduler.js";
+import type { PlaylistPlayer } from "../playlistPlayer.js";
 
 export function registerBrowserWs(
   app: FastifyInstance,
@@ -21,9 +23,10 @@ export function registerBrowserWs(
     preview: PreviewRelay;
     configStore: ConfigStore;
     scheduler: Scheduler;
+    playlistPlayer: PlaylistPlayer;
   },
 ) {
-  const { registry, osc, preview, configStore, scheduler } = deps;
+  const { registry, osc, preview, configStore, scheduler, playlistPlayer } = deps;
   const clients = new Set<WebSocket>();
 
   const broadcast = (msg: ServerToBrowserMessage) => {
@@ -66,6 +69,10 @@ export function registerBrowserWs(
     broadcast({ type: "schedule", state });
   });
 
+  playlistPlayer.on("state", (state: PlaylistPlaybackState) => {
+    broadcast({ type: "playlist", state });
+  });
+
   app.get(config.browserWsPath, { websocket: true }, (socket, req) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
     const role = url.searchParams.get("role");
@@ -96,6 +103,12 @@ export function registerBrowserWs(
       JSON.stringify({
         type: "schedule",
         state: scheduler.state,
+      } satisfies ServerToBrowserMessage),
+    );
+    socket.send(
+      JSON.stringify({
+        type: "playlist",
+        state: playlistPlayer.getState(),
       } satisfies ServerToBrowserMessage),
     );
 

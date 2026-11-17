@@ -125,18 +125,22 @@ def onFrameStart(frame):
 
 ---
 
-## Source selection (Switch)
+## Source selection (A/B Crossfade)
 
-The web UI selects sources by plugin id; the server sends OSC **`/ho/active/index <n>`** which sets **`const_sourceIndex`** (Constant CHOP), not `switch1` directly. Lag that CHOP into `switch1.index` with **Blend between Inputs** for crossfades.
+The web UI selects sources by plugin id; the server sends OSC **`/ho/active/index <n>`**. The bridge stores that on **`const_sourceIndex`**, then crossfades with an A/B pair of Switch TOPs and a **Cross TOP** so jumps like 1→3 never show input 2.
 
 Suggested wire:
 
 ```text
-const_sourceIndex → lag_sourceIndex → (export/expr) switch1.index
-switch1: Blend between Inputs = On
+plugins outs → switch1 (A) and switchB (B)   # Blend between Inputs = Off
+switch1 + switchB → cross1                   # cross = trigger_xfade['xfade']
+trigger_xfade (Trigger CHOP, attack = Crossfadeseconds, sustain hold)
+cross1 → colour / preview / out
 ```
 
-Each source in the schema includes `switchIndex` from how it is wired into the Switch TOP.
+On change: set B to the new index, pulse `trigger_xfade`. When the envelope hits 1, snap A←B and `resetpulse`. Mid-fade cuts finish the previous dissolve first, then restart the trigger (`multitrigger = restart`). Prefer Trigger over Timer — no initialize/start race.
+
+Each source in the schema includes `switchIndex` from how it is wired into switch1.
 
 ### OSC reference (UDP `127.0.0.1:7000`)
 

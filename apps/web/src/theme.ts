@@ -13,7 +13,7 @@ const teal: MantineColorsTuple = [
   "#042625",
 ];
 
-/** Handoff operator UI — dark industrial control surface, teal accent. */
+/** Touch Manager operator UI — dark industrial control surface, teal accent. */
 export const theme = createTheme({
   primaryColor: "teal",
   primaryShade: { light: 6, dark: 4 },

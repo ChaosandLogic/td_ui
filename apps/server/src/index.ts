@@ -13,9 +13,12 @@ import { PreviewRelay } from "./td/preview.js";
 import { TdLink } from "./td/link.js";
 import { ConfigStore } from "./services/configStore.js";
 import { PresetService } from "./services/presets.js";
+import { ColourRampService } from "./services/colourRamps.js";
+import { PlaylistService } from "./services/playlists.js";
 import { ScheduleService } from "./services/schedules.js";
 import { SettingsService } from "./services/settings.js";
 import { Scheduler } from "./scheduler.js";
+import { PlaylistPlayer } from "./playlistPlayer.js";
 import { registerRoutes } from "./api/routes.js";
 import { registerBrowserWs } from "./api/browserWs.js";
 
@@ -29,23 +32,52 @@ async function main() {
   registry.setOscReady(true);
 
   const preview = new PreviewRelay();
-  preview.setDemandHandler((stream) => {
-    osc.setPreviewStream(stream);
-  });
   const configStore = new ConfigStore(db);
   const settings = new SettingsService(db);
+  const colourRamps = new ColourRampService(db, settings);
   const presets = new PresetService(db, registry, osc);
+  presets.setColourRampService(colourRamps);
   const schedules = new ScheduleService(db);
+  const playlists = new PlaylistService(db, presets, schedules);
+  const playlistPlayer = new PlaylistPlayer(playlists, presets);
   const scheduler = new Scheduler(schedules, presets, settings);
+  scheduler.setPlaylistPlayer(playlistPlayer);
+  scheduler.setPlaylistService(playlists);
   const tdLink = new TdLink(registry, osc, preview, configStore);
+  preview.setDemandHandler((stream) => {
+    osc.setPreviewStream(stream);
+    tdLink.sendPreviewStream(stream);
+  });
+  colourRamps.setPushHandler((state) => tdLink.sendRampState(state));
+  tdLink.setOnConnected(() => {
+    colourRamps.reapplyToTd();
+    preview.refreshDemand();
+  });
 
   const app = Fastify({ logger: true });
   await app.register(cors, { origin: true });
   await app.register(websocket);
 
   tdLink.register(app);
-  registerBrowserWs(app, { registry, osc, preview, configStore, scheduler });
-  registerRoutes(app, { registry, osc, presets, schedules, configStore, scheduler });
+  registerBrowserWs(app, {
+    registry,
+    osc,
+    preview,
+    configStore,
+    scheduler,
+    playlistPlayer,
+  });
+  registerRoutes(app, {
+    registry,
+    osc,
+    presets,
+    colourRamps,
+    playlists,
+    playlistPlayer,
+    schedules,
+    configStore,
+    scheduler,
+  });
 
   const webDist = path.resolve(__dirname, "../../web/dist");
   if (fs.existsSync(webDist)) {
@@ -202,12 +234,13 @@ async function main() {
   scheduler.start();
 
   await app.listen({ host: config.host, port: config.port });
-  console.log(`Handoff server on http://${config.host}:${config.port}`);
+  console.log(`Touch Manager server on http://${config.host}:${config.port}`);
   console.log(`TD WS: ${config.tdWsPath}  Browser WS: ${config.browserWsPath}`);
   console.log(`OSC → ${config.oscHost}:${config.oscPort}`);
 
   const shutdown = async () => {
     scheduler.stop();
+    playlistPlayer.stop();
     osc.close();
     await app.close();
     process.exit(0);

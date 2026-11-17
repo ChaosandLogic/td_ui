@@ -1,19 +1,24 @@
-import { Badge, Paper, Stack, Text } from "@mantine/core";
+import { Badge, Group, Paper, Stack, Text } from "@mantine/core";
 import { ParamControl } from "../components/ParamControl";
 import { PageHeader } from "../components/PageHeader";
 import { useLive } from "../store/LiveStore";
 
 export function ConfigPage() {
   const { plugins, setParam, pulse } = useLive();
-  const configPlugins = plugins.filter((p) =>
-    p.params.some((x) => x.page === "Config"),
-  );
+  const configPlugins = plugins
+    .filter((p) => p.params.some((x) => x.page === "Config"))
+    .slice()
+    .sort((a, b) => {
+      const rank = (t: string) => (t === "output" ? 0 : t === "system" ? 1 : 2);
+      const d = rank(a.type) - rank(b.type);
+      return d !== 0 ? d : a.name.localeCompare(b.name);
+    });
 
   return (
     <>
       <PageHeader
         title="Config"
-        subtitle="Installation settings from Config parameter pages. Changes persist and re-apply when TouchDesigner reconnects."
+        subtitle="Installation settings from Config parameter pages — including DDP / LED output. Changes persist and re-apply when TouchDesigner reconnects."
       />
 
       <Stack gap="md">
@@ -36,7 +41,8 @@ export function ConfigPage() {
         ))}
         {!configPlugins.length && (
           <Text c="dimmed" size="sm">
-            No Config parameters discovered.
+            No Config parameters discovered. Output COMPs need a Config page
+            (e.g. pixelControl DDP Enable / Brightness / Gamma).
           </Text>
         )}
       </Stack>
@@ -45,12 +51,14 @@ export function ConfigPage() {
 }
 
 function GroupTitle({ name, type }: { name: string; type: string }) {
+  const color =
+    type === "output" ? "teal" : type === "system" ? "cyan" : "gray";
   return (
-    <Stack gap={4} mb={4}>
+    <Group gap="sm" mb={4} justify="space-between">
       <Text fw={600}>{name}</Text>
-      <Badge size="xs" variant="light" color="gray" w="fit-content">
+      <Badge size="xs" variant="light" color={color} w="fit-content">
         {type}
       </Badge>
-    </Stack>
+    </Group>
   );
 }

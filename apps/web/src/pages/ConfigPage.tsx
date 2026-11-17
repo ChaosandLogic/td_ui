@@ -1,4 +1,6 @@
+import { Badge, Paper, Stack, Text } from "@mantine/core";
 import { ParamControl } from "../components/ParamControl";
+import { PageHeader } from "../components/PageHeader";
 import { useLive } from "../store/LiveStore";
 
 export function ConfigPage() {
@@ -9,36 +11,46 @@ export function ConfigPage() {
 
   return (
     <>
-      <h1 className="page-title">Config</h1>
-      <p className="page-sub">
-        Installation settings from Config parameter pages. Changes persist and re-apply when TouchDesigner reconnects.
-      </p>
+      <PageHeader
+        title="Config"
+        subtitle="Installation settings from Config parameter pages. Changes persist and re-apply when TouchDesigner reconnects."
+      />
 
-      <div className="param-list">
+      <Stack gap="md">
         {configPlugins.map((plugin) => (
-          <section key={plugin.id} className="panel">
-            <h2>
-              {plugin.name}{" "}
-              <span style={{ color: "var(--ink-muted)", fontWeight: 400, fontSize: "0.85rem" }}>
-                ({plugin.type})
-              </span>
-            </h2>
-            {plugin.params
-              .filter((p) => p.page === "Config")
-              .map((p) => (
-                <ParamControl
-                  key={p.name}
-                  param={p}
-                  onChange={(v) => setParam(plugin.id, p.name, v)}
-                  onPulse={() => pulse(plugin.id, p.name)}
-                />
-              ))}
-          </section>
+          <Paper key={plugin.id}>
+            <Stack gap="sm">
+              <GroupTitle name={plugin.name} type={plugin.type} />
+              {plugin.params
+                .filter((p) => p.page === "Config")
+                .map((p) => (
+                  <ParamControl
+                    key={p.name}
+                    param={p}
+                    onChange={(v) => setParam(plugin.id, p.name, v)}
+                    onPulse={() => pulse(plugin.id, p.name)}
+                  />
+                ))}
+            </Stack>
+          </Paper>
         ))}
         {!configPlugins.length && (
-          <div className="empty">No Config parameters discovered.</div>
+          <Text c="dimmed" size="sm">
+            No Config parameters discovered.
+          </Text>
         )}
-      </div>
+      </Stack>
     </>
+  );
+}
+
+function GroupTitle({ name, type }: { name: string; type: string }) {
+  return (
+    <Stack gap={4} mb={4}>
+      <Text fw={600}>{name}</Text>
+      <Badge size="xs" variant="light" color="gray" w="fit-content">
+        {type}
+      </Badge>
+    </Stack>
   );
 }

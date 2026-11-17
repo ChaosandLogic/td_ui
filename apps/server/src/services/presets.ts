@@ -110,8 +110,11 @@ export class PresetService {
     const preset = this.get(id);
     if (!preset) return undefined;
     if (preset.activeSource) {
-      this.osc.setActiveSource(preset.activeSource);
-      this.registry.setActiveSource(preset.activeSource);
+      const idx = this.registry.switchIndexFor(preset.activeSource);
+      if (idx != null) {
+        this.osc.setActiveSourceIndex(idx);
+        this.registry.setActiveSource(preset.activeSource);
+      }
     }
     for (const p of preset.params) {
       this.registry.setParam(p.pluginId, p.name, p.value, true);

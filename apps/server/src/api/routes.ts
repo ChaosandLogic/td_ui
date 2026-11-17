@@ -54,11 +54,15 @@ export function registerRoutes(
     return { ok: true };
   });
 
-  app.post("/api/active-source", async (req) => {
+  app.post("/api/active-source", async (req, reply) => {
     const { source } = req.body as { source: string };
-    osc.setActiveSource(source);
+    const idx = registry.switchIndexFor(source);
+    if (idx == null) {
+      return reply.code(400).send({ error: "source has no switchIndex" });
+    }
+    osc.setActiveSourceIndex(idx);
     registry.setActiveSource(source);
-    return { ok: true, source };
+    return { ok: true, source, switchIndex: idx };
   });
 
   app.get("/api/status", async () => ({

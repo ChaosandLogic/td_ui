@@ -346,9 +346,13 @@ def build(
         if hasattr(bridge.par, "Outputspath"):
             bridge.par.Outputspath = "../outputs"
         if hasattr(bridge.par, "Previewtop"):
-            bridge.par.Previewtop = "../switch1"
+            bridge.par.Previewtop = "../preview_animation"
+        if hasattr(bridge.par, "Visualisationtop"):
+            bridge.par.Visualisationtop = "../preview_visualisation"
         if hasattr(bridge.par, "Switchtop"):
             bridge.par.Switchtop = "../switch1"
+        if hasattr(bridge.par, "Sourceindexchop"):
+            bridge.par.Sourceindexchop = "../const_sourceIndex"
         if hasattr(bridge.par, "Serverhost"):
             bridge.par.Serverhost = server_host
         if hasattr(bridge.par, "Serverport"):

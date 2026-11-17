@@ -1,42 +1,143 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink as RouterNavLink, Outlet, useLocation } from "react-router-dom";
+import {
+  AppShell,
+  Badge,
+  Group,
+  NavLink,
+  Stack,
+  Text,
+  Title,
+  Indicator,
+} from "@mantine/core";
+import {
+  IconBroadcast,
+  IconCalendarEvent,
+  IconDeviceDesktop,
+  IconAdjustments,
+  IconActivity,
+  IconBookmark,
+} from "@tabler/icons-react";
 import { useLive } from "../store/LiveStore";
+
+const links = [
+  { to: "/", label: "Live", icon: IconBroadcast, end: true },
+  { to: "/presets", label: "Presets", icon: IconBookmark },
+  { to: "/schedule", label: "Schedule", icon: IconCalendarEvent },
+  { to: "/config", label: "Config", icon: IconAdjustments },
+  { to: "/status", label: "Status", icon: IconActivity },
+];
+
+function StatusDot({
+  ok,
+  warn,
+  label,
+}: {
+  ok: boolean;
+  warn?: boolean;
+  label: string;
+}) {
+  const color = ok ? "teal" : warn ? "yellow" : "red";
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <Indicator color={color} size={8} processing={ok} />
+      <Text size="xs" c="dimmed">
+        {label}
+      </Text>
+    </Group>
+  );
+}
 
 export function Layout() {
   const { health, connected } = useLive();
+  const location = useLocation();
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          Hand<span>off</span>
-        </div>
-        <nav className="nav">
-          <NavLink to="/" end>
-            Live
-          </NavLink>
-          <NavLink to="/presets">Presets</NavLink>
-          <NavLink to="/schedule">Schedule</NavLink>
-          <NavLink to="/config">Config</NavLink>
-          <NavLink to="/status">Status</NavLink>
-        </nav>
-        <div className="health-pill">
-          <div>
-            <span className={`dot ${connected ? "ok" : "bad"}`} />
-            Web {connected ? "online" : "offline"}
-          </div>
-          <div>
-            <span className={`dot ${health.tdConnected ? "ok" : "warn"}`} />
-            TouchDesigner {health.tdConnected ? "linked" : "disconnected"}
-          </div>
-          <div>
-            <span className={`dot ${health.oscReady ? "ok" : "bad"}`} />
-            OSC {health.oscReady ? "ready" : "down"}
-          </div>
-        </div>
-      </aside>
-      <main className="main">
+    <AppShell
+      navbar={{ width: 240, breakpoint: "sm" }}
+      padding="lg"
+      styles={{
+        main: { minHeight: "100vh" },
+        navbar: {
+          background: "rgba(16, 18, 22, 0.88)",
+          backdropFilter: "blur(12px)",
+          borderRight: "1px solid var(--mantine-color-dark-4)",
+        },
+      }}
+    >
+      <AppShell.Navbar p="md">
+        <AppShell.Section>
+          <Title order={2} fw={700} style={{ letterSpacing: "-0.03em" }}>
+            Hand
+            <Text span c="teal" inherit>
+              off
+            </Text>
+          </Title>
+        </AppShell.Section>
+
+        <AppShell.Section grow mt="lg">
+          <Stack gap={4}>
+            {links.map((link) => {
+              const active = link.end
+                ? location.pathname === link.to
+                : location.pathname.startsWith(link.to);
+              return (
+                <NavLink
+                  key={link.to}
+                  component={RouterNavLink}
+                  to={link.to}
+                  end={link.end}
+                  label={link.label}
+                  leftSection={<link.icon size={18} stroke={1.5} />}
+                  active={active}
+                  color="teal"
+                />
+              );
+            })}
+          </Stack>
+        </AppShell.Section>
+
+        <AppShell.Section>
+          <Stack
+            gap="xs"
+            p="sm"
+            style={{
+              border: "1px solid var(--mantine-color-dark-4)",
+              borderRadius: "var(--mantine-radius-md)",
+              background: "rgba(26, 27, 30, 0.9)",
+            }}
+          >
+            <Group justify="space-between">
+              <Text size="xs" fw={600} tt="uppercase" c="dimmed">
+                Health
+              </Text>
+              <Badge size="xs" variant="light" color={connected ? "teal" : "red"}>
+                {connected ? "online" : "offline"}
+              </Badge>
+            </Group>
+            <StatusDot ok={connected} label={`Web ${connected ? "online" : "offline"}`} />
+            <StatusDot
+              ok={health.tdConnected}
+              warn={!health.tdConnected}
+              label={`TD ${health.tdConnected ? "linked" : "disconnected"}`}
+            />
+            <StatusDot
+              ok={health.oscReady}
+              label={`OSC ${health.oscReady ? "ready" : "down"}`}
+            />
+            <Group gap={6} mt={4}>
+              <IconDeviceDesktop size={14} stroke={1.5} color="var(--mantine-color-dimmed)" />
+              <Text size="xs" c="dimmed">
+                Anim {health.animationFps || health.previewFps || "—"} · Viz{" "}
+                {health.visualisationFps || "—"}
+              </Text>
+            </Group>
+          </Stack>
+        </AppShell.Section>
+      </AppShell.Navbar>
+
+      <AppShell.Main>
         <Outlet />
-      </main>
-    </div>
+      </AppShell.Main>
+    </AppShell>
   );
 }

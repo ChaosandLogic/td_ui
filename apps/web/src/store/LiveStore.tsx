@@ -33,6 +33,8 @@ const defaultHealth: ConnectionHealth = {
   lastTdHeartbeat: null,
   previewFps: 0,
   previewLastFrameAt: null,
+  animationFps: 0,
+  visualisationFps: 0,
 };
 
 const Ctx = createContext<LiveState | null>(null);

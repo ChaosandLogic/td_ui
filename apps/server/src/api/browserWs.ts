@@ -71,7 +71,10 @@ export function registerBrowserWs(
     const role = url.searchParams.get("role");
 
     if (role === "preview") {
-      preview.addClient(socket);
+      const streamParam = url.searchParams.get("stream");
+      const stream =
+        streamParam === "visualisation" ? "visualisation" : "animation";
+      preview.addClient(socket, stream);
       return;
     }
 
@@ -107,8 +110,13 @@ export function registerBrowserWs(
             configStore.save(msg.pluginId, msg.name, msg.value);
           }
         } else if (msg.type === "setActiveSource") {
-          osc.setActiveSource(msg.source);
-          registry.setActiveSource(msg.source);
+          const idx = registry.switchIndexFor(msg.source);
+          if (idx != null) {
+            osc.setActiveSourceIndex(idx);
+            registry.setActiveSource(msg.source);
+          } else {
+            console.warn("[browser-ws] no switchIndex for source", msg.source);
+          }
         } else if (msg.type === "pulse") {
           osc.sendPulse(msg.pluginId, msg.name);
         }

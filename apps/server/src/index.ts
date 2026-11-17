@@ -29,6 +29,9 @@ async function main() {
   registry.setOscReady(true);
 
   const preview = new PreviewRelay();
+  preview.setDemandHandler((stream) => {
+    osc.setPreviewStream(stream);
+  });
   const configStore = new ConfigStore(db);
   const settings = new SettingsService(db);
   const presets = new PresetService(db, registry, osc);
@@ -66,6 +69,7 @@ async function main() {
           id: "gradient",
           name: "Gradient",
           type: "source",
+          switchIndex: 0,
           params: [
             {
               name: "Speed",
@@ -113,6 +117,7 @@ async function main() {
           id: "noise",
           name: "Noise",
           type: "source",
+          switchIndex: 1,
           params: [
             {
               name: "Scale",

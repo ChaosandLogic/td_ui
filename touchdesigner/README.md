@@ -125,6 +125,37 @@ def onFrameStart(frame):
 
 ---
 
+## Source selection (Switch)
+
+The web UI selects sources by plugin id; the server sends OSC **`/ho/active/index <n>`** which sets **`const_sourceIndex`** (Constant CHOP), not `switch1` directly. Lag that CHOP into `switch1.index` with **Blend between Inputs** for crossfades.
+
+Suggested wire:
+
+```text
+const_sourceIndex → lag_sourceIndex → (export/expr) switch1.index
+switch1: Blend between Inputs = On
+```
+
+Each source in the schema includes `switchIndex` from how it is wired into the Switch TOP.
+
+### OSC reference (UDP `127.0.0.1:7000`)
+
+| Address | Args | Effect |
+|---|---|---|
+| `/ho/active/index` | `int` | Set `const_sourceIndex` value (preferred) |
+| `/ho/active/source` | `string` | Legacy: resolve plugin id → index |
+| `/ho/<pluginId>/<ParName>` | value(s) | Set a Look/Config custom parameter |
+
+Examples:
+
+```text
+/ho/active/index 1
+/ho/active/index 2
+/ho/fibonacciSpiral/Speed 0.5
+```
+
+Wire each source plugin (or its output TOP) into consecutive Switch inputs.
+
 ## Plugin convention
 
 On each plugin COMP, create custom parameter pages named exactly:
@@ -137,9 +168,16 @@ On each plugin COMP, create custom parameter pages named exactly:
 
 Add a custom menu/str `Plugintype` with values: `source`, `effect`, `system`, `output`.
 
-## Preview
+## Preview (switched)
 
-Wire the Switch TOP into a Null TOP named `previewFit` (optional scale to 640px wide). The bridge encodes JPEG via `TOP.saveByteArray('.jpg')` and sends binary frames over the same WebSocket.
+The Live UI shows **one** preview at a time (Animation / Visualisation toggle). The server tells TD which stream to encode via OSC **`/ho/preview/stream <id>`** (`0` animation, `1` visualisation, `-1` off), so only one JPEG is encoded per tick.
+
+| Stream | Bridge par | Default TOP |
+|---|---|---|
+| Animation (`0`) | `Previewtop` | `preview_animation` ← `switch1` |
+| Visualisation (`1`) | `Visualisationtop` | `preview_visualisation` |
+
+Wire your LED / layout viz into `preview_visualisation`. Frames are JPEG bytes prefixed with a 1-byte stream id.
 
 ## TouchPlayer
 

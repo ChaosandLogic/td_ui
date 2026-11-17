@@ -5,8 +5,11 @@ export const ConnectionHealthSchema = z.object({
   tdConnected: z.boolean(),
   oscReady: z.boolean(),
   lastTdHeartbeat: z.number().nullable(),
+  /** Aggregate / animation preview FPS (legacy field). */
   previewFps: z.number(),
   previewLastFrameAt: z.number().nullable(),
+  animationFps: z.number().optional(),
+  visualisationFps: z.number().optional(),
 });
 export type ConnectionHealth = z.infer<typeof ConnectionHealthSchema>;
 

@@ -41,8 +41,18 @@ export class OscSender {
     setTimeout(() => this.client?.send(address, 0), 50);
   }
 
-  setActiveSource(source: string) {
+  /** Select switch1 input by index (preferred). */
+  setActiveSourceIndex(index: number) {
     if (!this.client) return;
-    this.client.send("/ho/active/source", source);
+    this.client.send("/ho/active/index", Math.floor(index));
+  }
+
+  /**
+   * Which preview TD should encode: 0=animation, 1=visualisation, -1=none.
+   */
+  setPreviewStream(stream: "animation" | "visualisation" | null) {
+    if (!this.client) return;
+    const id = stream === "visualisation" ? 1 : stream === "animation" ? 0 : -1;
+    this.client.send("/ho/preview/stream", id);
   }
 }

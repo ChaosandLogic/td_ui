@@ -24,9 +24,13 @@ export class Registry extends EventEmitter {
     lastTdHeartbeat: null,
     previewFps: 0,
     previewLastFrameAt: null,
+    animationFps: 0,
+    visualisationFps: 0,
   };
 
   private previewTimestamps: number[] = [];
+  private animationTimestamps: number[] = [];
+  private visualisationTimestamps: number[] = [];
 
   setSchema(plugins: Plugin[], activeSource?: string | null) {
     this.plugins.clear();
@@ -101,6 +105,20 @@ export class Registry extends EventEmitter {
     this.emit("activeSource", source);
   }
 
+  /** Resolve a source plugin id to its Switch TOP index from the last schema. */
+  switchIndexFor(pluginId: string): number | null {
+    const plugin = this.plugins.get(pluginId);
+    if (!plugin || plugin.switchIndex == null) return null;
+    return plugin.switchIndex;
+  }
+
+  pluginIdForSwitchIndex(index: number): string | null {
+    for (const plugin of this.plugins.values()) {
+      if (plugin.switchIndex === index) return plugin.id;
+    }
+    return null;
+  }
+
   setTdConnected(connected: boolean) {
     this.health.tdConnected = connected;
     if (connected) this.health.lastTdHeartbeat = Date.now();
@@ -118,15 +136,27 @@ export class Registry extends EventEmitter {
     this.emit("health");
   }
 
-  notePreviewFrame() {
+  notePreviewFrame(stream: "animation" | "visualisation" = "animation") {
     const now = Date.now();
     this.health.previewLastFrameAt = now;
-    this.previewTimestamps.push(now);
-    this.previewTimestamps = this.previewTimestamps.filter((t) => now - t < 2000);
-    this.health.previewFps =
-      this.previewTimestamps.length > 1
-        ? Math.round((this.previewTimestamps.length / 2) * 10) / 10
-        : 0;
+    const bucket =
+      stream === "visualisation"
+        ? this.visualisationTimestamps
+        : this.animationTimestamps;
+    bucket.push(now);
+    const recent = bucket.filter((t) => now - t < 2000);
+    if (stream === "visualisation") {
+      this.visualisationTimestamps = recent;
+      this.health.visualisationFps =
+        recent.length > 1 ? Math.round((recent.length / 2) * 10) / 10 : 0;
+    } else {
+      this.animationTimestamps = recent;
+      this.health.animationFps =
+        recent.length > 1 ? Math.round((recent.length / 2) * 10) / 10 : 0;
+      // Legacy aggregate field tracks animation FPS.
+      this.health.previewFps = this.health.animationFps;
+      this.previewTimestamps = recent;
+    }
   }
 
   statusSnapshot(): PluginStatus[] {

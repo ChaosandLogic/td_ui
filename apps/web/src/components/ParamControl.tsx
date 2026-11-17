@@ -1,4 +1,16 @@
 import type { ParamDef, ParamValue } from "@handoff/shared";
+import {
+  Button,
+  ColorInput,
+  Group,
+  NumberInput,
+  Select,
+  Slider,
+  Stack,
+  Switch,
+  Text,
+  TextInput,
+} from "@mantine/core";
 
 type Props = {
   param: ParamDef;
@@ -41,28 +53,26 @@ export function ParamControl({ param, onChange, onPulse, readOnly }: Props) {
 
   if (style === "Pulse" || style === "Momentary") {
     return (
-      <div className="param">
-        <label>{param.label}</label>
-        <button className="btn" type="button" disabled={disabled} onClick={onPulse}>
+      <Stack gap={4}>
+        <Text size="sm" fw={500}>
+          {param.label}
+        </Text>
+        <Button variant="light" disabled={disabled} onClick={onPulse}>
           Trigger
-        </button>
-      </div>
+        </Button>
+      </Stack>
     );
   }
 
   if (style === "Toggle") {
     const on = asNumber(param.value) >= 0.5;
     return (
-      <div className="param">
-        <label>{param.label}</label>
-        <button
-          type="button"
-          className={`switch ${on ? "on" : ""}`}
-          disabled={disabled}
-          aria-pressed={on}
-          onClick={() => onChange(on ? 0 : 1)}
-        />
-      </div>
+      <Switch
+        label={param.label}
+        checked={on}
+        disabled={disabled}
+        onChange={(e) => onChange(e.currentTarget.checked ? 1 : 0)}
+      />
     );
   }
 
@@ -70,79 +80,78 @@ export function ParamControl({ param, onChange, onPulse, readOnly }: Props) {
     const names = param.menuNames ?? [];
     const labels = param.menuLabels ?? names;
     return (
-      <div className="param">
-        <label>{param.label}</label>
-        <select
-          disabled={disabled}
-          value={String(param.value ?? "")}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          {names.map((n, i) => (
-            <option key={n} value={n}>
-              {labels[i] ?? n}
-            </option>
-          ))}
-        </select>
-      </div>
+      <Select
+        label={param.label}
+        disabled={disabled}
+        data={names.map((n, i) => ({ value: n, label: labels[i] ?? n }))}
+        value={String(param.value ?? "")}
+        onChange={(v) => {
+          if (v != null) onChange(v);
+        }}
+        allowDeselect={false}
+      />
     );
   }
 
   if (style === "RGB" || style === "RGBA") {
     const arr = asNumArray(param.value, style === "RGBA" ? 4 : 3);
     return (
-      <div className="param">
-        <label>{param.label}</label>
-        <div className="param-row">
-          <input
-            type="color"
+      <Stack gap={6}>
+        <ColorInput
+          label={param.label}
+          disabled={disabled}
+          format="hex"
+          value={rgbToHex(arr)}
+          onChange={(hex) => {
+            const rgb = hexToRgb(hex);
+            onChange(style === "RGBA" ? [...rgb, arr[3] ?? 1] : rgb);
+          }}
+        />
+        {style === "RGBA" && (
+          <NumberInput
+            label="Alpha"
             disabled={disabled}
-            value={rgbToHex(arr)}
-            onChange={(e) => {
-              const rgb = hexToRgb(e.target.value);
-              onChange(style === "RGBA" ? [...rgb, arr[3] ?? 1] : rgb);
-            }}
+            min={0}
+            max={1}
+            step={0.01}
+            decimalScale={2}
+            value={arr[3] ?? 1}
+            onChange={(v) =>
+              onChange([arr[0], arr[1], arr[2], typeof v === "number" ? v : Number(v) || 0])
+            }
           />
-          {style === "RGBA" && (
-            <input
-              type="number"
-              step={0.01}
-              min={0}
-              max={1}
-              disabled={disabled}
-              value={arr[3] ?? 1}
-              onChange={(e) =>
-                onChange([arr[0], arr[1], arr[2], Number(e.target.value)])
-              }
-            />
-          )}
-        </div>
-      </div>
+        )}
+      </Stack>
     );
   }
 
   if (["XY", "XYZ", "UV", "UVW"].includes(style)) {
     const size = style.length === 2 ? 2 : 3;
     const arr = asNumArray(param.value, size);
+    const axes = style.split("");
     return (
-      <div className="param">
-        <label>{param.label}</label>
-        <div className="param-row">
+      <Stack gap={4}>
+        <Text size="sm" fw={500}>
+          {param.label}
+        </Text>
+        <Group grow>
           {arr.map((n, i) => (
-            <input
+            <NumberInput
               key={i}
-              type="number"
-              step="any"
+              label={axes[i]}
               disabled={disabled}
               value={n}
-              onChange={(e) => {
+              step={0.01}
+              decimalScale={3}
+              onChange={(v) => {
                 const next = [...arr];
-                next[i] = Number(e.target.value);
+                next[i] = typeof v === "number" ? v : Number(v) || 0;
                 onChange(next);
               }}
             />
           ))}
-        </div>
-      </div>
+        </Group>
+      </Stack>
     );
   }
 
@@ -152,46 +161,45 @@ export function ParamControl({ param, onChange, onPulse, readOnly }: Props) {
     const step = style === "Int" ? 1 : (max - min) / 200 || 0.01;
     const value = asNumber(param.value);
     return (
-      <div className="param">
-        <label>{param.label}</label>
-        <div className="param-row">
-          <input
-            type="range"
+      <Stack gap={6}>
+        <Group justify="space-between">
+          <Text size="sm" fw={500}>
+            {param.label}
+          </Text>
+          <NumberInput
+            size="xs"
+            w={90}
+            disabled={disabled}
             min={min}
             max={max}
             step={step}
-            disabled={disabled}
+            decimalScale={style === "Int" ? 0 : 3}
             value={value}
-            onChange={(e) =>
-              onChange(style === "Int" ? Math.round(Number(e.target.value)) : Number(e.target.value))
-            }
+            onChange={(v) => {
+              const n = typeof v === "number" ? v : Number(v) || 0;
+              onChange(style === "Int" ? Math.round(n) : n);
+            }}
           />
-          <input
-            type="number"
-            min={min}
-            max={max}
-            step={step}
-            disabled={disabled}
-            value={value}
-            onChange={(e) =>
-              onChange(style === "Int" ? Math.round(Number(e.target.value)) : Number(e.target.value))
-            }
-          />
-        </div>
-      </div>
+        </Group>
+        <Slider
+          disabled={disabled}
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          color="teal"
+          onChange={(n) => onChange(style === "Int" ? Math.round(n) : n)}
+        />
+      </Stack>
     );
   }
 
-  // Str / File / Folder / OP refs
   return (
-    <div className="param">
-      <label>{param.label}</label>
-      <input
-        type="text"
-        disabled={disabled}
-        value={String(param.value ?? "")}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </div>
+    <TextInput
+      label={param.label}
+      disabled={disabled}
+      value={String(param.value ?? "")}
+      onChange={(e) => onChange(e.currentTarget.value)}
+    />
   );
 }

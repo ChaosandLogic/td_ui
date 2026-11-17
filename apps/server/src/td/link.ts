@@ -43,8 +43,14 @@ export class TdLink {
     socket.on("message", (raw, isBinary) => {
       if (isBinary) {
         const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+        const stream =
+          buf.length > 0 && buf[0] !== 0xff
+            ? buf[0] === 1
+              ? "visualisation"
+              : "animation"
+            : "animation";
         this.preview.relayFrame(buf);
-        this.registry.notePreviewFrame();
+        this.registry.notePreviewFrame(stream);
         return;
       }
       const text = raw.toString();

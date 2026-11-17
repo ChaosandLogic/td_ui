@@ -1,76 +1,128 @@
-import { Preview } from "../components/Preview";
+import { useState } from "react";
+import {
+  Chip,
+  Divider,
+  Group,
+  Paper,
+  SegmentedControl,
+  SimpleGrid,
+  Stack,
+  Text,
+  Title,
+} from "@mantine/core";
+import { Preview, type PreviewStream } from "../components/Preview";
 import { ParamControl } from "../components/ParamControl";
+import { PageHeader } from "../components/PageHeader";
 import { useLive } from "../store/LiveStore";
 
 export function LivePage() {
   const { plugins, activeSource, setActiveSource, setParam, pulse } = useLive();
+  const [previewStream, setPreviewStream] = useState<PreviewStream>("animation");
   const sources = plugins.filter((p) => p.type === "source");
-  const lookPlugins = plugins.filter(
-    (p) =>
-      p.params.some((x) => x.page === "Look") &&
-      (p.type !== "source" || p.id === activeSource || !activeSource),
-  );
+  // Sources: only the active source's Look. Effects/system: always show Look.
+  // UI selects by plugin id; server sends Switch index over OSC (/ho/active/index).
+  const lookPlugins = plugins.filter((p) => {
+    if (!p.params.some((x) => x.page === "Look")) return false;
+    if (p.type === "source") {
+      return activeSource != null && p.id === activeSource;
+    }
+    return true;
+  });
+  const selectableSources = sources.filter((s) => s.switchIndex != null);
 
   return (
     <>
-      <h1 className="page-title">Live</h1>
-      <p className="page-sub">Tune looks and preview the active source in real time.</p>
+      <PageHeader
+        title="Live"
+        subtitle="Tune looks and preview the active source in real time."
+      />
 
-      <div className="grid-2">
-        <section className="panel">
-          <h2>Preview</h2>
-          <Preview />
-        </section>
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+        <Paper>
+          <Group justify="space-between" mb="sm">
+            <Title order={4}>Preview</Title>
+            <SegmentedControl
+              size="xs"
+              value={previewStream}
+              onChange={(v) => setPreviewStream(v as PreviewStream)}
+              data={[
+                { label: "Animation", value: "animation" },
+                { label: "Visualisation", value: "visualisation" },
+              ]}
+            />
+          </Group>
+          <Preview
+            key={previewStream}
+            stream={previewStream}
+            label={previewStream}
+          />
+        </Paper>
 
-        <section className="panel">
-          <h2>Source</h2>
-          <div className="source-row">
-            {sources.length === 0 && <div className="empty">No sources discovered.</div>}
-            {sources.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                className={`source-btn ${activeSource === s.id ? "active" : ""}`}
-                onClick={() => setActiveSource(s.id)}
-              >
-                {s.name}
-              </button>
-            ))}
-          </div>
-
-          <h2>Look</h2>
-          <div className="param-list">
-            {lookPlugins.map((plugin) => {
-              const lookParams = plugin.params.filter((p) => p.page === "Look");
-              if (!lookParams.length) return null;
-              return (
-                <div key={plugin.id}>
-                  <div
-                    style={{
-                      fontFamily: "var(--font-display)",
-                      fontSize: "0.9rem",
-                      margin: "0.5rem 0 0.6rem",
-                    }}
-                  >
-                    {plugin.name}
-                  </div>
-                  {lookParams.map((p) => (
-                    <ParamControl
-                      key={`${plugin.id}:${p.name}`}
-                      param={p}
-                      onChange={(v) => setParam(plugin.id, p.name, v)}
-                      onPulse={() => pulse(plugin.id, p.name)}
-                    />
+        <Paper>
+          <Stack gap="md">
+            <div>
+              <Title order={4} mb="sm">
+                Source
+              </Title>
+              {selectableSources.length === 0 ? (
+                <Text c="dimmed" size="sm">
+                  {sources.length === 0
+                    ? "No sources discovered."
+                    : "No sources wired into switch1 yet."}
+                </Text>
+              ) : (
+                <Group gap="xs">
+                  {selectableSources.map((s) => (
+                    <Chip
+                      key={s.id}
+                      checked={activeSource === s.id}
+                      onChange={() => setActiveSource(s.id)}
+                      color="teal"
+                      variant="light"
+                    >
+                      {s.name}
+                    </Chip>
                   ))}
-                </div>
-              );
-            })}
-            {!lookPlugins.some((p) => p.params.some((x) => x.page === "Look")) && (
-              <div className="empty">No Look parameters yet.</div>
-            )}
-          </div>
-        </section>
-      </div>
+                </Group>
+              )}
+            </div>
+
+            <Divider />
+
+            <div>
+              <Title order={4} mb="sm">
+                Look
+              </Title>
+              <Stack gap="lg">
+                {lookPlugins.map((plugin) => {
+                  const lookParams = plugin.params.filter((p) => p.page === "Look");
+                  if (!lookParams.length) return null;
+                  return (
+                    <Stack key={plugin.id} gap="sm">
+                      <Text fw={600} size="sm">
+                        {plugin.name}
+                      </Text>
+                      {lookParams.map((p) => (
+                        <ParamControl
+                          key={`${plugin.id}:${p.name}`}
+                          param={p}
+                          onChange={(v) => setParam(plugin.id, p.name, v)}
+                          onPulse={() => pulse(plugin.id, p.name)}
+                        />
+                      ))}
+                    </Stack>
+                  );
+                })}
+                {!lookPlugins.some((p) => p.params.some((x) => x.page === "Look")) && (
+                  <Text c="dimmed" size="sm">
+                    No Look parameters yet.
+                  </Text>
+                )}
+              </Stack>
+            </div>
+          </Stack>
+        </Paper>
+      </SimpleGrid>
     </>
   );
 }

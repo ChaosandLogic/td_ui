@@ -48,6 +48,11 @@ export function LookPresetsPanel({
       void qc.invalidateQueries({ queryKey: ["presets"] });
       notifications.show({ color: "red", message: "Preset deleted" });
     },
+    onError: (err) =>
+      notifications.show({
+        color: "red",
+        message: err instanceof Error ? err.message : "Delete failed",
+      }),
   });
 
   const rename = useMutation({

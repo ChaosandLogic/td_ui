@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, primaryKey } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, primaryKey } from "drizzle-orm/sqlite-core";
 
 export const presets = sqliteTable("presets", {
   id: text("id").primaryKey(),
@@ -16,6 +16,7 @@ export const colourRamps = sqliteTable("colour_ramps", {
   name: text("name").notNull(),
   keysJson: text("keys_json").notNull().default("[]"),
   operand: text("operand").notNull().default("add"),
+  speed: real("speed").notNull().default(0),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

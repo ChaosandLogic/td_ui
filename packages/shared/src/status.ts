@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ParamValue } from "./params.js";
+import { PluginTableSchema } from "./plugins.js";
 
 export const ConnectionHealthSchema = z.object({
   tdConnected: z.boolean(),
@@ -16,6 +17,7 @@ export type ConnectionHealth = z.infer<typeof ConnectionHealthSchema>;
 export const PluginStatusSchema = z.object({
   pluginId: z.string(),
   values: z.record(ParamValue),
+  tables: z.array(PluginTableSchema).optional(),
 });
 export type PluginStatus = z.infer<typeof PluginStatusSchema>;
 

@@ -93,6 +93,9 @@ export class Registry extends EventEmitter {
         const param = plugin.params.find((p) => p.name === name);
         if (param) param.value = value;
       }
+      if (ps.tables !== undefined) {
+        plugin.tables = structuredClone(ps.tables);
+      }
     }
     if (activeSource !== undefined) {
       this.activeSource = activeSource;
@@ -165,6 +168,7 @@ export class Registry extends EventEmitter {
       values: Object.fromEntries(
         p.params.filter((x) => x.page === "Status").map((x) => [x.name, x.value]),
       ),
+      ...(p.tables?.length ? { tables: structuredClone(p.tables) } : {}),
     }));
   }
 

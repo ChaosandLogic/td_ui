@@ -7,6 +7,8 @@ const STREAM_IDS: Record<number, PreviewStream> = {
   1: "visualisation",
 };
 
+const MAX_BUFFERED_BYTES = 1024 * 1024;
+
 /** Relays tagged JPEG frames from TD to browser clients by preview stream. */
 export class PreviewRelay {
   private clients = new Map<PreviewStream, Set<WebSocket>>();
@@ -50,6 +52,9 @@ export class PreviewRelay {
       set!.delete(socket);
       this.notifyDemand();
     });
+    socket.on("error", (err) => {
+      console.warn("[preview] socket error", err.message);
+    });
   }
 
   /**
@@ -73,6 +78,8 @@ export class PreviewRelay {
     const set = this.clients.get(stream);
     if (!set) return;
     for (const client of set) {
+      // Drop frames for clients that can't keep up instead of queueing them.
+      if (client.bufferedAmount > MAX_BUFFERED_BYTES) continue;
       if (client.readyState === client.OPEN) {
         try {
           client.send(jpeg);

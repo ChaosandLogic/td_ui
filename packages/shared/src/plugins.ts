@@ -4,6 +4,15 @@ import { ParamDefSchema } from "./params.js";
 export const PluginType = z.enum(["source", "effect", "system", "output"]);
 export type PluginType = z.infer<typeof PluginType>;
 
+/** Read-only table attached to a plugin (e.g. Ddpout_routing). */
+export const PluginTableSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  columns: z.array(z.string()),
+  rows: z.array(z.array(z.string())),
+});
+export type PluginTable = z.infer<typeof PluginTableSchema>;
+
 export const PluginSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -12,6 +21,7 @@ export const PluginSchema = z.object({
   /** Index on switch1 when this source is wired into the Switch TOP. */
   switchIndex: z.number().int().nonnegative().nullable().optional(),
   params: z.array(ParamDefSchema),
+  tables: z.array(PluginTableSchema).optional(),
 });
 export type Plugin = z.infer<typeof PluginSchema>;
 

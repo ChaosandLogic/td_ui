@@ -1,4 +1,5 @@
-import { Badge, Group, Paper, Stack, Text } from "@mantine/core";
+import { Badge, Group, Paper, Stack, Table, Text } from "@mantine/core";
+import type { PluginTable } from "@handoff/shared";
 import { ParamControl } from "../components/ParamControl";
 import { PageHeader } from "../components/PageHeader";
 import { useLive } from "../store/LiveStore";
@@ -6,7 +7,11 @@ import { useLive } from "../store/LiveStore";
 export function ConfigPage() {
   const { plugins, setParam, pulse } = useLive();
   const configPlugins = plugins
-    .filter((p) => p.params.some((x) => x.page === "Config"))
+    .filter(
+      (p) =>
+        p.params.some((x) => x.page === "Config") ||
+        (p.tables?.length ?? 0) > 0,
+    )
     .slice()
     .sort((a, b) => {
       const rank = (t: string) => (t === "output" ? 0 : t === "system" ? 1 : 2);
@@ -36,6 +41,9 @@ export function ConfigPage() {
                     onPulse={() => pulse(plugin.id, p.name)}
                   />
                 ))}
+              {(plugin.tables ?? []).map((table) => (
+                <PluginTableView key={table.id} table={table} />
+              ))}
             </Stack>
           </Paper>
         ))}
@@ -60,5 +68,49 @@ function GroupTitle({ name, type }: { name: string; type: string }) {
         {type}
       </Badge>
     </Group>
+  );
+}
+
+function formatCell(column: string, value: string) {
+  const key = column.toLowerCase();
+  if (key === "active") {
+    return value === "1" || value.toLowerCase() === "true" ? "Yes" : "No";
+  }
+  return value || "—";
+}
+
+function PluginTableView({ table }: { table: PluginTable }) {
+  return (
+    <Stack gap={6} mt="xs">
+      <Text size="sm" fw={500}>
+        {table.label}
+      </Text>
+      {table.rows.length === 0 ? (
+        <Text c="dimmed" size="sm">
+          No routes yet. Use Discover Devices on the DDP output.
+        </Text>
+      ) : (
+        <Table striped highlightOnHover withTableBorder withColumnBorders>
+          <Table.Thead>
+            <Table.Tr>
+              {table.columns.map((col) => (
+                <Table.Th key={col}>{col}</Table.Th>
+              ))}
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {table.rows.map((row, i) => (
+              <Table.Tr key={i}>
+                {table.columns.map((col, j) => (
+                  <Table.Td key={col}>
+                    {formatCell(col, row[j] ?? "")}
+                  </Table.Td>
+                ))}
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      )}
+    </Stack>
   );
 }

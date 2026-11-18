@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, RouteHandlerMethod } from "fastify";
 import type { WebSocket } from "ws";
 import {
   TdToServerMessageSchema,
@@ -27,7 +27,8 @@ export class TdLink {
     this.onConnected = handler;
   }
 
-  register(app: FastifyInstance) {
+  /** `httpHandler` serves plain (non-upgrade) GET / — otherwise the TD route 404s the web UI root. */
+  register(app: FastifyInstance, httpHandler?: RouteHandlerMethod) {
     const handler = (socket: WebSocket) => {
       this.attach(socket);
     };
@@ -35,7 +36,14 @@ export class TdLink {
     app.get(config.tdWsPath, { websocket: true }, handler);
     // TouchDesigner WebSocket DAT connects to ws://host:port/ (no path)
     if (config.tdWsPath !== "/") {
-      app.get("/", { websocket: true }, handler);
+      app.route({
+        method: "GET",
+        url: "/",
+        handler:
+          httpHandler ??
+          ((_req, reply) => reply.code(404).send({ error: "not found" })),
+        wsHandler: handler,
+      });
     }
   }
 
@@ -116,6 +124,7 @@ export class TdLink {
       type: "setRampKeys",
       keys: state.keys,
       operand: state.operand,
+      speed: state.speed,
     });
   }
 

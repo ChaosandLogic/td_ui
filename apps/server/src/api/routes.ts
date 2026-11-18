@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import {
   CreateColourRampSchema,
   CreatePlaylistSchema,
@@ -20,6 +21,10 @@ import type { ScheduleService } from "../services/schedules.js";
 import type { ConfigStore } from "../services/configStore.js";
 import type { Scheduler } from "../scheduler.js";
 import type { PlaylistPlayer } from "../playlistPlayer.js";
+
+const ActiveSourceBody = z.object({ source: z.string().min(1) });
+const FallbackBody = z.object({ presetId: z.string().min(1).nullable() });
+const BaselineBody = z.object({ playlistId: z.string().min(1).nullable() });
 
 export function registerRoutes(
   app: FastifyInstance,
@@ -76,7 +81,7 @@ export function registerRoutes(
   });
 
   app.post("/api/active-source", async (req, reply) => {
-    const { source } = req.body as { source: string };
+    const { source } = ActiveSourceBody.parse(req.body);
     const idx = registry.switchIndexFor(source);
     if (idx == null) {
       return reply.code(400).send({ error: "source has no switchIndex" });
@@ -119,7 +124,22 @@ export function registerRoutes(
 
   app.delete("/api/presets/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
-    if (!presets.delete(id)) return reply.code(404).send({ error: "not found" });
+    if (!presets.get(id)) return reply.code(404).send({ error: "not found" });
+    if (scheduler.state.fallbackPresetId === id) {
+      return reply.code(409).send({ error: "preset is set as the schedule fallback" });
+    }
+    if (schedules.list().some((r) => r.targetType === "preset" && r.presetId === id)) {
+      return reply.code(409).send({ error: "preset is referenced by a schedule rule" });
+    }
+    const inPlaylist = playlists
+      .list()
+      .find((pl) => pl.items.some((item) => item.presetId === id));
+    if (inPlaylist) {
+      return reply
+        .code(409)
+        .send({ error: `preset is used in playlist “${inPlaylist.name}”` });
+    }
+    presets.delete(id);
     return { ok: true };
   });
 
@@ -267,10 +287,14 @@ export function registerRoutes(
   app.patch("/api/schedules/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = UpdateScheduleSchema.parse(req.body);
-    const rule = schedules.update(id, body);
-    if (!rule) return reply.code(404).send({ error: "not found" });
-    scheduler.evaluate();
-    return rule;
+    try {
+      const rule = schedules.update(id, body);
+      if (!rule) return reply.code(404).send({ error: "not found" });
+      scheduler.evaluate();
+      return rule;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : "bad request" });
+    }
   });
 
   app.delete("/api/schedules/:id", async (req, reply) => {
@@ -281,13 +305,13 @@ export function registerRoutes(
   });
 
   app.post("/api/schedules/fallback", async (req) => {
-    const { presetId } = req.body as { presetId: string | null };
+    const { presetId } = FallbackBody.parse(req.body);
     scheduler.setFallbackPreset(presetId);
     return { ok: true, state: scheduler.state };
   });
 
   app.post("/api/schedules/baseline", async (req, reply) => {
-    const { playlistId } = req.body as { playlistId: string | null };
+    const { playlistId } = BaselineBody.parse(req.body);
     if (playlistId) {
       const pl = playlists.get(playlistId);
       if (!pl) return reply.code(404).send({ error: "playlist not found" });

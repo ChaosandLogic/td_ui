@@ -8,12 +8,14 @@ $ServerDir = Resolve-Path (Join-Path $PSScriptRoot "..")
 $Node = (Get-Command node).Source
 $Entry = Join-Path $ServerDir "dist\index.js"
 
+Write-Host "Building shared, server and web..."
+Push-Location $Root
+pnpm --filter @handoff/shared build
+pnpm --filter @handoff/server build
+pnpm --filter @handoff/web build
+Pop-Location
 if (-not (Test-Path $Entry)) {
-  Write-Host "Building server first..."
-  Push-Location $Root
-  pnpm --filter @handoff/shared build
-  pnpm --filter @handoff/server build
-  Pop-Location
+  throw "Server build did not produce $Entry"
 }
 
 $ServiceScript = Join-Path $env:TEMP "Handoff-service-install.js"

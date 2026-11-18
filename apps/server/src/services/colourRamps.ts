@@ -1,8 +1,11 @@
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import {
+  COLOUR_RAMP_SPEED_MAX,
+  COLOUR_RAMP_SPEED_MIN,
   DEFAULT_COLOUR_RAMP_KEYS,
   DEFAULT_COLOUR_RAMP_OPERAND,
+  DEFAULT_COLOUR_RAMP_SPEED,
   type ColourRamp,
   type ColourRampKey,
   type ColourRampOperand,
@@ -21,6 +24,12 @@ function normalizeOperand(value: unknown): ColourRampOperand {
   return "add";
 }
 
+function normalizeSpeed(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_COLOUR_RAMP_SPEED;
+  return Math.min(COLOUR_RAMP_SPEED_MAX, Math.max(COLOUR_RAMP_SPEED_MIN, n));
+}
+
 function normalizeKeys(keys: ColourRampKey[]): ColourRampKey[] {
   return [...keys]
     .map((k) => ({
@@ -33,12 +42,17 @@ function normalizeKeys(keys: ColourRampKey[]): ColourRampKey[] {
     .sort((a, b) => a.pos - b.pos);
 }
 
+function defaultKeys(): ColourRampKey[] {
+  return DEFAULT_COLOUR_RAMP_KEYS.map((k) => ({ ...k }));
+}
+
 function rowToRamp(row: typeof schema.colourRamps.$inferSelect): ColourRamp {
   return {
     id: row.id,
     name: row.name,
     keys: JSON.parse(row.keysJson) as ColourRampKey[],
     operand: normalizeOperand(row.operand),
+    speed: normalizeSpeed(row.speed),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -63,39 +77,34 @@ export class ColourRampService {
     const raw = this.settings.get(CURRENT_KEY);
     if (!raw) {
       return {
-        keys: DEFAULT_COLOUR_RAMP_KEYS.map((k) => ({ ...k })),
+        keys: defaultKeys(),
         operand: DEFAULT_COLOUR_RAMP_OPERAND,
+        speed: DEFAULT_COLOUR_RAMP_SPEED,
       };
     }
     try {
       const parsed = JSON.parse(raw) as
         | ColourRampKey[]
-        | { keys?: ColourRampKey[]; operand?: string };
+        | { keys?: ColourRampKey[]; operand?: string; speed?: number };
       // Legacy: bare keys array
       if (Array.isArray(parsed)) {
-        if (parsed.length < 2) {
-          return {
-            keys: DEFAULT_COLOUR_RAMP_KEYS.map((k) => ({ ...k })),
-            operand: DEFAULT_COLOUR_RAMP_OPERAND,
-          };
-        }
-        return { keys: normalizeKeys(parsed), operand: DEFAULT_COLOUR_RAMP_OPERAND };
-      }
-      const keys = Array.isArray(parsed.keys) ? parsed.keys : null;
-      if (!keys || keys.length < 2) {
         return {
-          keys: DEFAULT_COLOUR_RAMP_KEYS.map((k) => ({ ...k })),
-          operand: normalizeOperand(parsed.operand),
+          keys: parsed.length < 2 ? defaultKeys() : normalizeKeys(parsed),
+          operand: DEFAULT_COLOUR_RAMP_OPERAND,
+          speed: DEFAULT_COLOUR_RAMP_SPEED,
         };
       }
+      const keys = Array.isArray(parsed.keys) ? parsed.keys : null;
       return {
-        keys: normalizeKeys(keys),
+        keys: !keys || keys.length < 2 ? defaultKeys() : normalizeKeys(keys),
         operand: normalizeOperand(parsed.operand),
+        speed: normalizeSpeed(parsed.speed),
       };
     } catch {
       return {
-        keys: DEFAULT_COLOUR_RAMP_KEYS.map((k) => ({ ...k })),
+        keys: defaultKeys(),
         operand: DEFAULT_COLOUR_RAMP_OPERAND,
+        speed: DEFAULT_COLOUR_RAMP_SPEED,
       };
     }
   }
@@ -109,13 +118,14 @@ export class ColourRampService {
   }
 
   setCurrent(
-    patch: { keys?: ColourRampKey[]; operand?: ColourRampOperand },
+    patch: { keys?: ColourRampKey[]; operand?: ColourRampOperand; speed?: number },
     opts?: { push?: boolean },
   ): ColourRampState {
     const current = this.getCurrent();
     const next: ColourRampState = {
       keys: patch.keys ? normalizeKeys(patch.keys) : current.keys,
       operand: patch.operand ? normalizeOperand(patch.operand) : current.operand,
+      speed: patch.speed !== undefined ? normalizeSpeed(patch.speed) : current.speed,
     };
     this.settings.set(CURRENT_KEY, JSON.stringify(next));
     if (opts?.push !== false) {
@@ -150,18 +160,18 @@ export class ColourRampService {
   create(input: CreateColourRamp): ColourRamp {
     const now = new Date().toISOString();
     const current = this.getCurrent();
-    const keys =
-      input.fromCurrent || !input.keys
-        ? current.keys
-        : normalizeKeys(input.keys);
+    const useCurrent = input.fromCurrent || !input.keys;
+    const keys = useCurrent ? current.keys : normalizeKeys(input.keys!);
     const operand =
-      input.operand ??
-      (input.fromCurrent || !input.keys ? current.operand : DEFAULT_COLOUR_RAMP_OPERAND);
+      input.operand ?? (useCurrent ? current.operand : DEFAULT_COLOUR_RAMP_OPERAND);
+    const speed =
+      input.speed ?? (useCurrent ? current.speed : DEFAULT_COLOUR_RAMP_SPEED);
     const ramp: ColourRamp = {
       id: nanoid(),
       name: input.name,
       keys,
       operand: normalizeOperand(operand),
+      speed: normalizeSpeed(speed),
       createdAt: now,
       updatedAt: now,
     };
@@ -172,6 +182,7 @@ export class ColourRampService {
         name: ramp.name,
         keysJson: JSON.stringify(ramp.keys),
         operand: ramp.operand,
+        speed: ramp.speed,
         createdAt: ramp.createdAt,
         updatedAt: ramp.updatedAt,
       })
@@ -187,6 +198,7 @@ export class ColourRampService {
       name: input.name ?? existing.name,
       keys: input.keys ? normalizeKeys(input.keys) : existing.keys,
       operand: input.operand ? normalizeOperand(input.operand) : existing.operand,
+      speed: input.speed !== undefined ? normalizeSpeed(input.speed) : existing.speed,
       updatedAt: new Date().toISOString(),
     };
     this.db
@@ -195,6 +207,7 @@ export class ColourRampService {
         name: updated.name,
         keysJson: JSON.stringify(updated.keys),
         operand: updated.operand,
+        speed: updated.speed,
         updatedAt: updated.updatedAt,
       })
       .where(eq(schema.colourRamps.id, id))
@@ -210,11 +223,11 @@ export class ColourRampService {
     return res.changes > 0;
   }
 
-  /** Apply palette + composite mode — does not change source or look params. */
+  /** Apply palette, composite mode and speed — does not change source or look params. */
   recall(id: string): ColourRamp | undefined {
     const ramp = this.get(id);
     if (!ramp) return undefined;
-    this.setCurrent({ keys: ramp.keys, operand: ramp.operand });
+    this.setCurrent({ keys: ramp.keys, operand: ramp.operand, speed: ramp.speed });
     return ramp;
   }
 }

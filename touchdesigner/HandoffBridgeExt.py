@@ -409,6 +409,43 @@ class HandoffBridgeExt:
         entry["size"] = size
         return entry
 
+    def _read_table_dat(self, dat, label=None):
+        """Serialize a tableDAT to {id, label, columns, rows} for the web UI."""
+        if dat is None or getattr(dat, "OPType", None) != "tableDAT":
+            return None
+        try:
+            if dat.numRows < 1 or dat.numCols < 1:
+                return {
+                    "id": dat.name,
+                    "label": label or dat.name,
+                    "columns": [],
+                    "rows": [],
+                }
+            columns = [dat[0, x].val for x in range(dat.numCols)]
+            rows = [
+                [dat[y, x].val for x in range(dat.numCols)]
+                for y in range(1, dat.numRows)
+            ]
+            return {
+                "id": dat.name,
+                "label": label or dat.name,
+                "columns": columns,
+                "rows": rows,
+            }
+        except Exception as e:
+            print("[HandoffBridge] read table failed:", dat.path, e)
+            return None
+
+    def _plugin_tables(self, comp):
+        """Extra read-only tables attached to a plugin/output COMP."""
+        tables = []
+        # DDP LED routing table docked under pixelControl
+        routing = comp.op("Ddpout_routing")
+        entry = self._read_table_dat(routing, label="DDP Routing")
+        if entry is not None:
+            tables.append(entry)
+        return tables
+
     def _scan_comp(self, comp, forced_type=None):
         params = []
         for page in comp.customPages:
@@ -420,13 +457,17 @@ class HandoffBridgeExt:
                 if vec not in (0, None):
                     continue
                 params.append(self._read_param(comp, par, page.name))
-        return {
+        payload = {
             "id": comp.name,
             "name": comp.name,
             "type": forced_type or self._plugin_type(comp),
             "path": comp.path,
             "params": params,
         }
+        tables = self._plugin_tables(comp)
+        if tables:
+            payload["tables"] = tables
+        return payload
 
     def _find_par(self, comp, par_name):
         """Resolve a schema param name to a Par (handles tuplet names like Color → Colorr)."""
@@ -443,28 +484,33 @@ class HandoffBridgeExt:
                 return p
         return None
 
-    def build_schema(self):
-        plugins = []
+    def _plugin_comps(self):
+        """(comp, forced_type) for every plugin and output COMP, in schema order."""
+        comps = []
+        seen = set()
         root = self._plugins_root()
         if root:
             for child in root.findChildren(type=type(root), maxDepth=1):
                 if child is root:
                     continue
-                plugins.append(self._scan_comp(child))
+                comps.append((child, None))
+                seen.add(child.name)
             # also accept any COMP children
             for child in root.children:
-                if child in [p.get("_op") for p in []]:
+                if child.name in seen or not hasattr(child, "customPages"):
                     continue
-                if any(p["id"] == child.name for p in plugins):
-                    continue
-                if hasattr(child, "customPages"):
-                    plugins.append(self._scan_comp(child))
+                comps.append((child, None))
+                seen.add(child.name)
 
         out_root = self._outputs_root()
         if out_root:
             for child in out_root.children:
                 if hasattr(child, "customPages"):
-                    plugins.append(self._scan_comp(child, forced_type="output"))
+                    comps.append((child, "output"))
+        return comps
+
+    def build_schema(self):
+        plugins = [self._scan_comp(c, forced_type=t) for c, t in self._plugin_comps()]
 
         idx_map = self._switch_index_map()
         for p in plugins:
@@ -482,20 +528,28 @@ class HandoffBridgeExt:
         }
 
     def build_status(self):
-        schema = self.build_schema()
+        """Status-page values + attached tables — runs every second."""
         plugins = []
-        for p in schema["plugins"]:
-            values = {
-                par["name"]: par["value"]
-                for par in p["params"]
-                if par["page"] == "Status"
-            }
-            if values:
-                plugins.append({"pluginId": p["id"], "values": values})
+        for comp, _ in self._plugin_comps():
+            values = {}
+            for page in comp.customPages:
+                if page.name != "Status":
+                    continue
+                for par in page:
+                    if getattr(par, "vecIndex", None) not in (0, None):
+                        continue
+                    entry = self._read_param(comp, par, "Status")
+                    values[entry["name"]] = entry["value"]
+            tables = self._plugin_tables(comp)
+            if values or tables:
+                entry = {"pluginId": comp.name, "values": values}
+                if tables:
+                    entry["tables"] = tables
+                plugins.append(entry)
         return {
             "type": "status",
             "plugins": plugins,
-            "activeSource": schema.get("activeSource"),
+            "activeSource": self._active_source_id(),
             "ts": time.time(),
         }
 
@@ -594,9 +648,14 @@ class HandoffBridgeExt:
           /ho/active/source <name>   — legacy plugin-id / TOP name
           /ho/preview/stream <int>   — 0=animation, 1=visualisation, -1=off
 
-        Dedupes identical messages in the same frame — oscin callbacks, DAT
-        Execute, and cook()/poll_osc can otherwise all fire once per packet.
+        Once a callback has delivered a message, poll_osc stops reading the
+        table so the same packet isn't applied again on a later frame.
         """
+        self._osc_via_callback = True
+        self._handle_osc(address, *args)
+
+    def _handle_osc(self, address, *args):
+        """Dedupes identical messages in the same frame (oscin + DAT Execute)."""
         try:
             frame = absTime.frame  # noqa: F821 — TD builtin
         except Exception:
@@ -666,6 +725,9 @@ class HandoffBridgeExt:
                 channels[0].val = args[0]
                 value = channels[0].eval()
             elif style == "Pulse":
+                # Server sends 1 then 0 — only the rising edge should fire.
+                if not args or not float(args[0]):
+                    return
                 channels[0].pulse()
                 value = 1
             else:
@@ -870,20 +932,32 @@ class HandoffBridgeExt:
         self._connected = False
         self._schema_sent = False
 
-    def apply_ramp_keys(self, keys, operand=None):
+    def apply_ramp_keys(self, keys, operand=None, speed=None):
         """
         Write colour ramp keys into ../colourRamp_keys (pos r g b a),
         keep colourRamp.par.dat pointed at that table, and optionally
         set compColour mode: off (bypass), add, or multiply.
+        speed (cycles/sec) drives ../const_rampSpeed; colourRamp.par.phase
+        reads it as (absTime.seconds * speed * 2) % 2.
         """
         parent = self.ownerComp.parent()
         keys_dat = None
         ramp = None
         comp = None
+        speed_chop = None
         if parent is not None:
             keys_dat = parent.op("colourRamp_keys")
             ramp = parent.op("colourRamp")
             comp = parent.op("compColour")
+            speed_chop = parent.op("const_rampSpeed")
+        if speed is not None:
+            if speed_chop is None:
+                print("[HandoffBridge] const_rampSpeed missing")
+            else:
+                try:
+                    speed_chop.par.const0value = float(speed)
+                except Exception as e:
+                    print("[HandoffBridge] set ramp speed failed:", e)
         if keys_dat is None:
             keys_dat = self.ownerComp.op("../colourRamp_keys")
         if ramp is None:
@@ -938,7 +1012,9 @@ class HandoffBridgeExt:
         elif msg.get("type") == "ping":
             self.send_heartbeat()
         elif msg.get("type") == "setRampKeys":
-            self.apply_ramp_keys(msg.get("keys") or [], msg.get("operand"))
+            self.apply_ramp_keys(
+                msg.get("keys") or [], msg.get("operand"), msg.get("speed")
+            )
         elif msg.get("type") == "setPreviewStream":
             stream = msg.get("stream")
             if stream in (1, "1", "visualisation"):
@@ -981,6 +1057,8 @@ class HandoffBridgeExt:
         oscinDAT often stores a single column: "/ho/active/index 1"
         Prefer oscin1_callbacks.onReceiveOSC when available (parsed address+args).
         """
+        if getattr(self, "_osc_via_callback", False):
+            return
         osc = self.ownerComp.op("oscin1")
         if osc is None or osc.numRows < 2:
             return
@@ -1005,7 +1083,7 @@ class HandoffBridgeExt:
                     args.append(float(tok))
                 except (TypeError, ValueError):
                     args.append(tok)
-            self.onOscMessage(address, *args)
+            self._handle_osc(address, *args)
             return
 
         address = sig[0]
@@ -1017,7 +1095,7 @@ class HandoffBridgeExt:
                 args.append(float(cell))
             except (TypeError, ValueError):
                 args.append(cell)
-        self.onOscMessage(address, *args)
+        self._handle_osc(address, *args)
 
     def cook(self, frame_time=None):
         """Call from Execute DAT Frame Start each frame."""

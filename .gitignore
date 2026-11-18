@@ -13,3 +13,4 @@ apps/server/data/
 *.log
 .vite/
 coverage/
+*.tsbuildinfo

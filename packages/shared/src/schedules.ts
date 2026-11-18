@@ -7,6 +7,24 @@ export type ScheduleDate = z.infer<typeof ScheduleDate>;
 export const Weekday = z.number().int().min(0).max(6);
 export type Weekday = z.infer<typeof Weekday>;
 
+/** 24h wall-clock time (HH:MM). */
+export const ScheduleTime = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "time must be HH:MM (00:00–23:59)");
+
+/** IANA timezone name, e.g. Europe/London. */
+export const ScheduleTimezone = z.string().refine(
+  (tz) => {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: tz });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  { message: "unknown timezone" },
+);
+
 export const ScheduleTargetType = z.enum(["preset", "playlist"]);
 export type ScheduleTargetType = z.infer<typeof ScheduleTargetType>;
 
@@ -102,10 +120,10 @@ const CreateScheduleFields = z.object({
   repeat: ScheduleRepeat.optional(),
   date: ScheduleDate.nullable().optional(),
   days: z.array(Weekday).optional(),
-  startTime: z.string().regex(/^\d{2}:\d{2}$/),
-  endTime: z.string().regex(/^\d{2}:\d{2}$/),
+  startTime: ScheduleTime,
+  endTime: ScheduleTime,
   priority: z.number().int().optional(),
-  timezone: z.string().optional(),
+  timezone: ScheduleTimezone.optional(),
   enabled: z.boolean().optional(),
 });
 
@@ -129,32 +147,11 @@ export const CreateScheduleSchema = CreateScheduleFields.superRefine((data, ctx)
 });
 export type CreateSchedule = z.infer<typeof CreateScheduleSchema>;
 
-export const UpdateScheduleSchema = CreateScheduleFields.partial().superRefine((data, ctx) => {
-  if (
-    data.targetType !== undefined ||
-    data.presetId !== undefined ||
-    data.playlistId !== undefined
-  ) {
-    refineScheduleTarget(
-      {
-        targetType: data.targetType ?? (data.playlistId ? "playlist" : "preset"),
-        presetId: data.presetId,
-        playlistId: data.playlistId,
-      },
-      ctx,
-    );
-  }
-  if (data.repeat !== undefined || data.date !== undefined || data.days !== undefined) {
-    refineScheduleRepeat(
-      {
-        repeat: data.repeat ?? "once",
-        date: data.date,
-        days: data.days,
-      },
-      ctx,
-    );
-  }
-});
+/**
+ * Field-level validation only: target/repeat requirements depend on the stored
+ * rule, so the server checks them after merging the patch.
+ */
+export const UpdateScheduleSchema = CreateScheduleFields.partial();
 export type UpdateSchedule = z.infer<typeof UpdateScheduleSchema>;
 
 export const ScheduleStateSchema = z.object({

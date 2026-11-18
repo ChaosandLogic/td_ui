@@ -10,7 +10,7 @@ function previewWsUrl(stream: PreviewStream) {
 }
 
 export function Preview({
-  stream = "animation",
+  stream = "visualisation",
   label,
 }: {
   stream?: PreviewStream;

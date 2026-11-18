@@ -19,7 +19,7 @@ import { useLive } from "../store/LiveStore";
 
 export function LivePage() {
   const { plugins, activeSource, setActiveSource, setParam, pulse } = useLive();
-  const [previewStream, setPreviewStream] = useState<PreviewStream>("animation");
+  const [previewStream, setPreviewStream] = useState<PreviewStream>("visualisation");
   const sources = plugins.filter((p) => p.type === "source");
   // Sources: only the active source's Look. Effects/system: always show Look.
   // UI selects by plugin id; server sends Switch index over OSC (/ho/active/index).

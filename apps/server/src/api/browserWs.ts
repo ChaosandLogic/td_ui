@@ -139,6 +139,9 @@ export function registerBrowserWs(
     });
 
     socket.on("close", () => clients.delete(socket));
+    socket.on("error", (err) => {
+      console.warn("[browser-ws] socket error", err.message);
+    });
   });
 
   return { broadcast };

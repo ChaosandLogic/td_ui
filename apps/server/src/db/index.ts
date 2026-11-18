@@ -49,6 +49,7 @@ export function createDb() {
       name TEXT NOT NULL,
       keys_json TEXT NOT NULL DEFAULT '[]',
       operand TEXT NOT NULL DEFAULT 'add',
+      speed REAL NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -158,6 +159,9 @@ export function createDb() {
   }
   if (!hasColumn(sqlite, "colour_ramps", "operand")) {
     sqlite.exec(`ALTER TABLE colour_ramps ADD COLUMN operand TEXT NOT NULL DEFAULT 'add'`);
+  }
+  if (!hasColumn(sqlite, "colour_ramps", "speed")) {
+    sqlite.exec(`ALTER TABLE colour_ramps ADD COLUMN speed REAL NOT NULL DEFAULT 0`);
   }
 
   return drizzle(sqlite, { schema });

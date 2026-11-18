@@ -113,7 +113,8 @@ function nextBoundary(
     }
 
     const localNow = now.setZone(zone);
-    for (let dayOffset = 0; dayOffset < 8; dayOffset++) {
+    // Start at yesterday so an overnight window's end (after midnight) is seen.
+    for (let dayOffset = -1; dayOffset < 8; dayOffset++) {
       const day = localNow.startOf("day").plus({ days: dayOffset });
       const weekday = day.weekday % 7;
       if (rule.repeat === "weekly" && !rule.days.includes(weekday)) continue;

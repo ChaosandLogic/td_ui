@@ -100,6 +100,21 @@ function resolveRepeat(
   return { repeat: "daily", date: null, days: [] };
 }
 
+function assertComplete(rule: ScheduleRule) {
+  if (rule.targetType === "playlist" && !rule.playlistId) {
+    throw new Error("playlistId is required when targetType is playlist");
+  }
+  if (rule.targetType === "preset" && !rule.presetId) {
+    throw new Error("presetId is required when targetType is preset");
+  }
+  if (rule.repeat === "once" && !rule.date) {
+    throw new Error("date is required when repeat is once");
+  }
+  if (rule.repeat === "weekly" && rule.days.length < 1) {
+    throw new Error("days is required when repeat is weekly");
+  }
+}
+
 export class ScheduleService {
   constructor(private db: Db) {}
 
@@ -188,6 +203,7 @@ export class ScheduleService {
       enabled: input.enabled ?? existing.enabled,
       updatedAt: new Date().toISOString(),
     };
+    assertComplete(rule);
     this.db
       .update(schema.schedules)
       .set({

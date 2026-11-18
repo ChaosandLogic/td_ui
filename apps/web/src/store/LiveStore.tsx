@@ -169,6 +169,7 @@ export function LiveStoreProvider({ children }: { children: ReactNode }) {
                         ? { ...par, value: st.values[par.name] }
                         : par,
                     ),
+                    ...(st.tables !== undefined ? { tables: st.tables } : {}),
                   };
                 }),
               );

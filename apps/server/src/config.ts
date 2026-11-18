@@ -16,5 +16,4 @@ export const config = {
     path.join(root, "data", "Handoff.db"),
   timezone: process.env.TIMEZONE ?? "America/New_York",
   schedulerIntervalMs: 30_000,
-  paramThrottleMs: 33,
 };

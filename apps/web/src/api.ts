@@ -24,7 +24,14 @@ async function json<T>(res: Promise<Response>): Promise<T> {
   const response = await res;
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || response.statusText);
+    let message = text || response.statusText;
+    try {
+      const body = JSON.parse(text) as { error?: unknown };
+      if (typeof body.error === "string") message = body.error;
+    } catch {
+      /* not JSON — keep raw text */
+    }
+    throw new Error(message);
   }
   return response.json() as Promise<T>;
 }
@@ -82,6 +89,7 @@ export const api = {
   setColourRamp: (body: {
     keys?: ColourRampKey[];
     operand?: ColourRampOperand;
+    speed?: number;
   }) =>
     json<ColourRampState>(
       fetch("/api/colour-ramp", {

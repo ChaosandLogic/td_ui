@@ -58,7 +58,22 @@ async function main() {
   await app.register(cors, { origin: true });
   await app.register(websocket);
 
-  tdLink.register(app);
+  app.setErrorHandler((err, _req, reply) => {
+    // Compare by name: @handoff/shared may resolve its own copy of zod.
+    if (err instanceof Error && err.name === "ZodError") {
+      const issues = (err as Error & { issues?: unknown }).issues;
+      return reply.code(400).send({ error: "invalid request", issues });
+    }
+    return reply.send(err);
+  });
+
+  const webDist = path.resolve(__dirname, "../../web/dist");
+  const hasWebDist = fs.existsSync(webDist);
+
+  tdLink.register(
+    app,
+    hasWebDist ? (_req, reply) => reply.sendFile("index.html") : undefined,
+  );
   registerBrowserWs(app, {
     registry,
     osc,
@@ -79,8 +94,7 @@ async function main() {
     scheduler,
   });
 
-  const webDist = path.resolve(__dirname, "../../web/dist");
-  if (fs.existsSync(webDist)) {
+  if (hasWebDist) {
     await app.register(fastifyStatic, {
       root: webDist,
       prefix: "/",

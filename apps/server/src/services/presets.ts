@@ -6,8 +6,10 @@ import type {
   CreatePreset,
   Preset,
   PresetParam,
+  Role,
   UpdatePreset,
 } from "@handoff/shared";
+import { parseRole } from "../access.js";
 import type { Db } from "../db/index.js";
 import { schema } from "../db/index.js";
 import type { Registry } from "../registry.js";
@@ -37,6 +39,8 @@ function rowToPreset(row: typeof schema.presets.$inferSelect): Preset {
     params: JSON.parse(row.paramsJson) as PresetParam[],
     rampKeys: parseRampKeys(row.rampKeysJson),
     rampOperand: parseRampOperand(row.rampOperand),
+    public: row.public === 1,
+    createdBy: parseRole(row.createdBy),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -68,7 +72,7 @@ export class PresetService {
     return row ? rowToPreset(row) : undefined;
   }
 
-  create(input: CreatePreset): Preset {
+  create(input: CreatePreset, createdBy: Role = "admin"): Preset {
     const now = new Date().toISOString();
     const params =
       input.fromCurrent || !input.params
@@ -99,6 +103,8 @@ export class PresetService {
       params,
       rampKeys,
       rampOperand,
+      public: input.public ?? false,
+      createdBy,
       createdAt: now,
       updatedAt: now,
     };
@@ -111,6 +117,8 @@ export class PresetService {
         paramsJson: JSON.stringify(preset.params),
         rampKeysJson: preset.rampKeys ? JSON.stringify(preset.rampKeys) : null,
         rampOperand: preset.rampOperand,
+        public: preset.public ? 1 : 0,
+        createdBy: preset.createdBy,
         createdAt: preset.createdAt,
         updatedAt: preset.updatedAt,
       })
@@ -130,6 +138,7 @@ export class PresetService {
       rampKeys: input.rampKeys !== undefined ? input.rampKeys : existing.rampKeys,
       rampOperand:
         input.rampOperand !== undefined ? input.rampOperand : existing.rampOperand,
+      public: input.public ?? existing.public,
       updatedAt: new Date().toISOString(),
     };
     this.db
@@ -140,6 +149,7 @@ export class PresetService {
         paramsJson: JSON.stringify(updated.params),
         rampKeysJson: updated.rampKeys ? JSON.stringify(updated.rampKeys) : null,
         rampOperand: updated.rampOperand,
+        public: updated.public ? 1 : 0,
         updatedAt: updated.updatedAt,
       })
       .where(eq(schema.presets.id, id))

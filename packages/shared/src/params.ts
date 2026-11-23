@@ -1,7 +1,14 @@
 import { z } from "zod";
 
-export const ParamPage = z.enum(["Look", "Config", "Status"]);
+/** `User` params are Look params that end users may also control. */
+export const ParamPage = z.enum(["Look", "User", "Config", "Status"]);
 export type ParamPage = z.infer<typeof ParamPage>;
+
+/** Pages that make up the look (captured by presets, shown on the admin Live page). */
+export const LOOK_PAGES: readonly ParamPage[] = ["Look", "User"];
+export function isLookPage(page: ParamPage | string): boolean {
+  return page === "Look" || page === "User";
+}
 
 export const ParamStyle = z.enum([
   "Float",
@@ -51,6 +58,9 @@ export const ParamDefSchema = z.object({
   page: ParamPage,
   min: z.number().optional(),
   max: z.number().optional(),
+  /** End-user range for User-page params (TD slider range). */
+  userMin: z.number().optional(),
+  userMax: z.number().optional(),
   clampMin: z.boolean().optional(),
   clampMax: z.boolean().optional(),
   default: ParamValue.optional(),

@@ -1,4 +1,4 @@
-﻿"""
+"""
 HandoffBridge — TouchDesigner Python extension.
 
 Wire-up (extensions cannot point at a .py path directly):
@@ -14,6 +14,9 @@ Expected network (siblings or children of the bridge):
   - trigger_xfade       Trigger CHOP — xfade channel drives cross1.cross
   - const_sourceIndex   Constant CHOP — target source index
   - preview_animation / preview_visualisation  Null TOPs for dual web previews
+  - colourRamp/  Base COMP — keys table + ramp composited over the effect.
+                 Ramp page (Mode, Speed) is written by the server's ramp state;
+                 Look/Config/Status pages populate the web UI's Colour ramp panel.
 
 Custom parameters on the bridge COMP (create manually or via setup()):
   Serverhost (Str)   default 127.0.0.1
@@ -28,6 +31,7 @@ Custom parameters on the bridge COMP (create manually or via setup()):
   Crosstop (Str)     default ../cross1
   Xfadetimer (Str)   default ../trigger_xfade  (Trigger CHOP)
   Crossfadeseconds (Float) default 1
+  Colourpath (Str)   default ../colourRamp
 """
 
 from __future__ import annotations
@@ -42,7 +46,7 @@ except Exception:
     websocket = None
 
 
-PAGES = ("Look", "Config", "Status")
+PAGES = ("Look", "User", "Config", "Status")
 MULTI_STYLES = {
     "RGB": 3,
     "RGBA": 4,
@@ -51,6 +55,18 @@ MULTI_STYLES = {
     "UV": 2,
     "UVW": 3,
 }
+
+
+def schema_page(page_name):
+    """Map a custom page name to its schema page, or None to skip it.
+
+    Pages named "Look <anything>" (e.g. "Look Interference") count as Look.
+    """
+    if page_name in PAGES:
+        return page_name
+    if page_name.startswith("Look"):
+        return "Look"
+    return None
 
 
 class HandoffBridgeExt:
@@ -86,6 +102,7 @@ class HandoffBridgeExt:
             ("Xfadetimer", "Xfade Trigger", "appendStr", "../trigger_xfade"),
             ("Crossfadeseconds", "Crossfade Seconds", "appendFloat", 1),
             ("Sourceindexchop", "Source Index CHOP", "appendStr", "../const_sourceIndex"),
+            ("Colourpath", "Colour Ramp Path", "appendStr", "../colourRamp"),
         )
         for name, label, method, default in specs:
             if hasattr(self.ownerComp.par, name):
@@ -122,6 +139,9 @@ class HandoffBridgeExt:
 
     def _outputs_root(self):
         return self._resolve(self._par("Outputspath", "../outputs"))
+
+    def _colour_comp(self):
+        return self._resolve(self._par("Colourpath", "../colourRamp"))
 
     def _preview_top(self):
         """Animation preview TOP (legacy Previewtop par)."""
@@ -393,6 +413,13 @@ class HandoffBridgeExt:
             entry["max"] = float(par.max)
         except Exception:
             pass
+        if page_name == "User":
+            # End users are held to the slider range; admins keep min/max.
+            try:
+                entry["userMin"] = float(par.normMin)
+                entry["userMax"] = float(par.normMax)
+            except Exception:
+                pass
         try:
             entry["clampMin"] = bool(par.clampMin)
             entry["clampMax"] = bool(par.clampMax)
@@ -449,14 +476,15 @@ class HandoffBridgeExt:
     def _scan_comp(self, comp, forced_type=None):
         params = []
         for page in comp.customPages:
-            if page.name not in PAGES:
+            page_name = schema_page(page.name)
+            if page_name is None:
                 continue
             for par in page:
                 # Multi-value pars appear once per channel (Colorr/g/b); keep primary only.
                 vec = getattr(par, "vecIndex", None)
                 if vec not in (0, None):
                     continue
-                params.append(self._read_param(comp, par, page.name))
+                params.append(self._read_param(comp, par, page_name))
         payload = {
             "id": comp.name,
             "name": comp.name,
@@ -507,6 +535,10 @@ class HandoffBridgeExt:
             for child in out_root.children:
                 if hasattr(child, "customPages"):
                     comps.append((child, "output"))
+
+        colour = self._colour_comp()
+        if colour is not None and hasattr(colour, "customPages"):
+            comps.append((colour, "colour"))
         return comps
 
     def build_schema(self):
@@ -704,6 +736,10 @@ class HandoffBridgeExt:
             comp = root.op(plugin_id)
         if comp is None and out_root:
             comp = out_root.op(plugin_id)
+        if comp is None:
+            colour = self._colour_comp()
+            if colour is not None and colour.name == plugin_id:
+                comp = colour
         if comp is None:
             return
         par = self._find_par(comp, par_name)
@@ -934,39 +970,26 @@ class HandoffBridgeExt:
 
     def apply_ramp_keys(self, keys, operand=None, speed=None):
         """
-        Write colour ramp keys into ../colourRamp_keys (pos r g b a),
-        keep colourRamp.par.dat pointed at that table, and optionally
-        set compColour mode: off (bypass), add, or multiply.
-        speed (cycles/sec) drives ../const_rampSpeed; colourRamp.par.phase
-        reads it as (absTime.seconds * speed * 2) % 2.
+        Write colour ramp keys into colourRamp/keys (pos r g b a) and set the
+        COMP's Ramp-page pars: Mode (off/add/multiply) and Speed (cycles/sec).
+        Inside the COMP, ramp.par.phase reads Speed and switch_mode bypasses
+        the composite when Mode is off.
         """
-        parent = self.ownerComp.parent()
-        keys_dat = None
-        ramp = None
-        comp = None
-        speed_chop = None
-        if parent is not None:
-            keys_dat = parent.op("colourRamp_keys")
-            ramp = parent.op("colourRamp")
-            comp = parent.op("compColour")
-            speed_chop = parent.op("const_rampSpeed")
-        if speed is not None:
-            if speed_chop is None:
-                print("[HandoffBridge] const_rampSpeed missing")
-            else:
-                try:
-                    speed_chop.par.const0value = float(speed)
-                except Exception as e:
-                    print("[HandoffBridge] set ramp speed failed:", e)
-        if keys_dat is None:
-            keys_dat = self.ownerComp.op("../colourRamp_keys")
-        if ramp is None:
-            ramp = self.ownerComp.op("../colourRamp")
-        if comp is None:
-            comp = self.ownerComp.op("../compColour")
-        if keys_dat is None:
-            print("[HandoffBridge] colourRamp_keys missing")
+        colour = self._colour_comp()
+        if colour is None:
+            print("[HandoffBridge] colourRamp COMP missing; set Bridge.Colourpath")
             return False
+        keys_dat = colour.op("keys")
+        if keys_dat is None:
+            print("[HandoffBridge] colourRamp/keys missing")
+            return False
+        if speed is not None and hasattr(colour.par, "Speed"):
+            try:
+                colour.par.Speed = float(speed)
+            except Exception as e:
+                print("[HandoffBridge] set ramp speed failed:", e)
+        if operand in ("off", "add", "multiply") and hasattr(colour.par, "Mode"):
+            colour.par.Mode = operand
         try:
             rows = [["pos", "r", "g", "b", "a"]]
             for k in keys or []:
@@ -987,22 +1010,15 @@ class HandoffBridgeExt:
                 ]
             keys_dat.clear()
             keys_dat.appendRows(rows)
-            if ramp is not None and hasattr(ramp.par, "dat"):
-                ramp.par.dat = keys_dat.path
-            if comp is not None and operand in ("off", "add", "multiply"):
-                # Bypass passes input 0 (effect) through — colour has no effect.
-                if operand == "off":
-                    comp.bypass = True
-                else:
-                    comp.bypass = False
-                    if hasattr(comp.par, "operand"):
-                        comp.par.operand = operand
             return True
         except Exception as e:
             print("[HandoffBridge] apply_ramp_keys failed:", e)
             return False
 
     def onWSReceiveText(self, message):
+        # An extension re-init resets _connected while the socket stays open,
+        # and onConnect won't fire again — any inbound message proves the link.
+        self._connected = True
         try:
             msg = json.loads(message)
         except Exception:
@@ -1031,7 +1047,7 @@ class HandoffBridgeExt:
             page = par.page.name
         except Exception:
             return
-        if page not in PAGES:
+        if schema_page(page) is None:
             return
         # Collapse RGB/XYZ etc. to one event on the primary channel.
         if getattr(par, "vecIndex", 0) not in (0, None):

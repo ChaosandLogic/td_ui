@@ -7,6 +7,8 @@ export const presets = sqliteTable("presets", {
   paramsJson: text("params_json").notNull().default("[]"),
   rampKeysJson: text("ramp_keys_json"),
   rampOperand: text("ramp_operand"),
+  public: integer("public").notNull().default(0),
+  createdBy: text("created_by").notNull().default("admin"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -17,6 +19,7 @@ export const colourRamps = sqliteTable("colour_ramps", {
   keysJson: text("keys_json").notNull().default("[]"),
   operand: text("operand").notNull().default("add"),
   speed: real("speed").notNull().default(0),
+  public: integer("public").notNull().default(0),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -26,6 +29,7 @@ export const playlists = sqliteTable("playlists", {
   name: text("name").notNull(),
   loop: integer("loop").notNull().default(1),
   itemsJson: text("items_json").notNull().default("[]"),
+  createdBy: text("created_by").notNull().default("admin"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -47,6 +51,7 @@ export const schedules = sqliteTable("schedules", {
   priority: integer("priority").notNull().default(0),
   timezone: text("timezone").notNull().default("UTC"),
   enabled: integer("enabled").notNull().default(1),
+  createdBy: text("created_by").notNull().default("admin"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

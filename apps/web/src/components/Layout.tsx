@@ -17,16 +17,19 @@ import {
   IconActivity,
   IconBookmark,
   IconPlaylist,
+  IconDeviceMobile,
+  IconLogout,
 } from "@tabler/icons-react";
 import { useLive } from "../store/LiveStore";
+import { useAuth } from "../store/Auth";
 
 const links = [
-  { to: "/", label: "Live", icon: IconBroadcast, end: true },
-  { to: "/presets", label: "Presets", icon: IconBookmark },
-  { to: "/playlists", label: "Playlists", icon: IconPlaylist },
-  { to: "/schedule", label: "Schedule", icon: IconCalendarEvent },
-  { to: "/config", label: "Config", icon: IconAdjustments },
-  { to: "/status", label: "Status", icon: IconActivity },
+  { to: "/admin", label: "Live", icon: IconBroadcast, end: true },
+  { to: "/admin/presets", label: "Presets", icon: IconBookmark },
+  { to: "/admin/playlists", label: "Playlists", icon: IconPlaylist },
+  { to: "/admin/schedule", label: "Schedule", icon: IconCalendarEvent },
+  { to: "/admin/config", label: "Config", icon: IconAdjustments },
+  { to: "/admin/status", label: "Status", icon: IconActivity },
 ];
 
 function StatusDot({
@@ -51,6 +54,7 @@ function StatusDot({
 
 export function Layout() {
   const { health, connected } = useLive();
+  const { logout } = useAuth();
   const location = useLocation();
 
   return (
@@ -95,6 +99,23 @@ export function Layout() {
                 />
               );
             })}
+          </Stack>
+        </AppShell.Section>
+
+        <AppShell.Section mb="sm">
+          <Stack gap={4}>
+            <NavLink
+              component={RouterNavLink}
+              to="/"
+              label="End-user view"
+              leftSection={<IconDeviceMobile size={18} stroke={1.5} />}
+            />
+            <NavLink
+              component="button"
+              label="Sign out"
+              leftSection={<IconLogout size={18} stroke={1.5} />}
+              onClick={() => void logout()}
+            />
           </Stack>
         </AppShell.Section>
 

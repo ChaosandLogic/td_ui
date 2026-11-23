@@ -17,10 +17,12 @@ import { ColourRampService } from "./services/colourRamps.js";
 import { PlaylistService } from "./services/playlists.js";
 import { ScheduleService } from "./services/schedules.js";
 import { SettingsService } from "./services/settings.js";
+import { AuthService } from "./services/auth.js";
 import { Scheduler } from "./scheduler.js";
 import { PlaylistPlayer } from "./playlistPlayer.js";
 import { registerRoutes } from "./api/routes.js";
 import { registerBrowserWs } from "./api/browserWs.js";
+import { registerAuth } from "./api/auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -34,6 +36,7 @@ async function main() {
   const preview = new PreviewRelay();
   const configStore = new ConfigStore(db);
   const settings = new SettingsService(db);
+  const auth = new AuthService(settings);
   const colourRamps = new ColourRampService(db, settings);
   const presets = new PresetService(db, registry, osc);
   presets.setColourRampService(colourRamps);
@@ -53,6 +56,7 @@ async function main() {
     colourRamps.reapplyToTd();
     preview.refreshDemand();
   });
+  tdLink.setOnStalled(() => preview.refreshDemand());
 
   const app = Fastify({ logger: true });
   await app.register(cors, { origin: true });
@@ -70,6 +74,7 @@ async function main() {
   const webDist = path.resolve(__dirname, "../../web/dist");
   const hasWebDist = fs.existsSync(webDist);
 
+  registerAuth(app, auth);
   tdLink.register(
     app,
     hasWebDist ? (_req, reply) => reply.sendFile("index.html") : undefined,
@@ -79,6 +84,7 @@ async function main() {
     osc,
     preview,
     configStore,
+    auth,
     scheduler,
     playlistPlayer,
   });
@@ -121,16 +127,18 @@ async function main() {
               name: "Speed",
               label: "Speed",
               style: "Float",
-              page: "Look",
+              page: "User",
               min: 0,
               max: 5,
+              userMin: 0.2,
+              userMax: 2,
               value: 1,
             },
             {
               name: "Colora",
               label: "Color A",
               style: "RGB",
-              page: "Look",
+              page: "User",
               value: [1, 0.2, 0.1],
             },
             {
@@ -201,10 +209,12 @@ async function main() {
             {
               name: "Amount",
               label: "Amount",
-              page: "Look",
+              page: "User",
               style: "Float",
               min: 0,
               max: 1,
+              userMin: 0,
+              userMax: 0.5,
               value: 0.2,
             },
             {

@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { ParamDefSchema } from "./params.js";
 
-export const PluginType = z.enum(["source", "effect", "system", "output"]);
+/** `colour` is the single colourRamp COMP; its Look params render in the Colour ramp panel. */
+export const PluginType = z.enum(["source", "effect", "system", "output", "colour"]);
 export type PluginType = z.infer<typeof PluginType>;
 
 /** Read-only table attached to a plugin (e.g. Ddpout_routing). */

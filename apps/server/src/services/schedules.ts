@@ -2,11 +2,13 @@ import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type {
   CreateSchedule,
+  Role,
   ScheduleRepeat,
   ScheduleRule,
   ScheduleTargetType,
   UpdateSchedule,
 } from "@handoff/shared";
+import { parseRole } from "../access.js";
 import type { Db } from "../db/index.js";
 import { schema } from "../db/index.js";
 
@@ -51,12 +53,13 @@ function rowToRule(row: typeof schema.schedules.$inferSelect): ScheduleRule | nu
     priority: row.priority,
     timezone: row.timezone,
     enabled: row.enabled === 1,
+    createdBy: parseRole(row.createdBy),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
 }
 
-function resolveTarget(
+export function resolveTarget(
   input: { targetType?: ScheduleTargetType; presetId?: string | null; playlistId?: string | null },
   fallback?: ScheduleRule,
 ): { targetType: ScheduleTargetType; presetId: string | null; playlistId: string | null } {
@@ -142,7 +145,7 @@ export class ScheduleService {
     return row ? rowToRule(row) ?? undefined : undefined;
   }
 
-  create(input: CreateSchedule): ScheduleRule {
+  create(input: CreateSchedule, createdBy: Role = "admin"): ScheduleRule {
     const now = new Date().toISOString();
     const target = resolveTarget(input);
     const recur = resolveRepeat(input);
@@ -160,6 +163,7 @@ export class ScheduleService {
       priority: input.priority ?? 0,
       timezone: input.timezone ?? "UTC",
       enabled: input.enabled ?? true,
+      createdBy,
       createdAt: now,
       updatedAt: now,
     };
@@ -179,6 +183,7 @@ export class ScheduleService {
         priority: rule.priority,
         timezone: rule.timezone,
         enabled: rule.enabled ? 1 : 0,
+        createdBy: rule.createdBy,
         createdAt: rule.createdAt,
         updatedAt: rule.updatedAt,
       })

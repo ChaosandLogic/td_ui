@@ -13,7 +13,7 @@ export function PresetsPage() {
 
       <Text size="sm" c="dimmed" mb="md">
         To snapshot the current look, open{" "}
-        <Text span component={Link} to="/" c="teal">
+        <Text span component={Link} to="/admin" c="teal">
           Live
         </Text>
         , tune with the preview visible, then use Save current.

@@ -28,8 +28,10 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import type { Playlist, PlaylistItem } from "@handoff/shared";
-import { api } from "../api";
+import { api, type PublicPreset } from "../api";
+import { EndUserBadge } from "../components/EndUserBadge";
 import { PageHeader } from "../components/PageHeader";
+import { isUserScene } from "../components/UserScenesPanel";
 import { useLive } from "../store/LiveStore";
 
 function formatRemaining(ms: number | null | undefined): string {
@@ -53,14 +55,24 @@ function hoursMinsToSec(hours: number, minutes: number): number {
   return Math.max(60, Math.max(0, hours) * 3600 + Math.max(0, minutes) * 60);
 }
 
-export function PlaylistsPage() {
+export function PlaylistsPage({ variant = "admin" }: { variant?: "admin" | "user" }) {
+  const isUser = variant === "user";
   const qc = useQueryClient();
   const { playlist: livePlayback } = useLive();
   const { data } = useQuery({ queryKey: ["playlists"], queryFn: api.playlists });
-  const { data: presetsData } = useQuery({ queryKey: ["presets"], queryFn: api.presets });
+  const { data: presetsData } = useQuery<{ presets: PublicPreset[] }>({
+    queryKey: isUser ? ["scenes"] : ["presets"],
+    queryFn: isUser ? api.scenes : api.presets,
+  });
 
-  const playlists = data?.playlists ?? [];
-  const presets = presetsData?.presets ?? [];
+  const playlists = useMemo(
+    () => (data?.playlists ?? []).filter((p) => !isUser || p.createdBy === "user"),
+    [data, isUser],
+  );
+  const presets = useMemo(
+    () => (presetsData?.presets ?? []).filter((p) => !isUser || isUserScene(p)),
+    [presetsData, isUser],
+  );
   const presetOptions = useMemo(
     () => presets.map((p) => ({ value: p.id, label: p.name })),
     [presets],
@@ -99,7 +111,13 @@ export function PlaylistsPage() {
   const invalidate = () => void qc.invalidateQueries({ queryKey: ["playlists"] });
 
   const create = useMutation({
-    mutationFn: () => api.createPlaylist({ name, loop: true, items: [] }),
+    mutationFn: () =>
+      api.createPlaylist({
+        name,
+        loop: true,
+        items: [],
+        ...(isUser && { createdBy: "user" as const }),
+      }),
     onSuccess: (p) => {
       setName("");
       setSelectedId(p.id);
@@ -195,7 +213,10 @@ export function PlaylistsPage() {
     if (!draft) return;
     const firstPreset = presets[0]?.id;
     if (!firstPreset) {
-      notifications.show({ color: "yellow", message: "Save a preset first" });
+      notifications.show({
+        color: "yellow",
+        message: isUser ? "Save a scene first" : "Save a preset first",
+      });
       return;
     }
     setDraft({
@@ -210,17 +231,19 @@ export function PlaylistsPage() {
   const playing = livePlayback?.status === "playing";
   const paused = livePlayback?.status === "paused";
   const activePresetLabel = livePlayback?.presetId
-    ? presetName(livePlayback.presetId) ?? livePlayback.presetId
+    ? presetName(livePlayback.presetId) ?? (isUser ? "—" : livePlayback.presetId)
     : "—";
 
   return (
     <>
-      <PageHeader
-        title="Playlists"
-        subtitle="Timed sequences of presets. Schedule can start a playlist or a single preset."
-      />
+      {!isUser && (
+        <PageHeader
+          title="Playlists"
+          subtitle="Timed sequences of presets. Schedule can start a playlist or a single preset."
+        />
+      )}
 
-      <SimpleGrid cols={{ base: 1, sm: 3 }} mb="lg" spacing="md">
+      <SimpleGrid cols={{ base: 1, xs: 3 }} mb="lg" spacing="md">
         <Paper>
           <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
             Now playing
@@ -325,7 +348,7 @@ export function PlaylistsPage() {
         </Button>
       </Group>
 
-      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+      <SimpleGrid cols={isUser ? 1 : { base: 1, md: 2 }} spacing="md">
         <Paper p={0}>
           <Table striped highlightOnHover>
             <Table.Thead>
@@ -349,7 +372,10 @@ export function PlaylistsPage() {
                   }}
                   onClick={() => setSelectedId(p.id)}
                 >
-                  <Table.Td>{p.name}</Table.Td>
+                  <Table.Td>
+                    {p.name}
+                    {!isUser && <EndUserBadge createdBy={p.createdBy} />}
+                  </Table.Td>
                   <Table.Td>{p.items.length}</Table.Td>
                   <Table.Td>{p.loop ? "Yes" : "No"}</Table.Td>
                   <Table.Td>
@@ -432,6 +458,28 @@ export function PlaylistsPage() {
                   {draft.items.map((item, index) => {
                     const missing = !presetName(item.presetId);
                     const { hours, minutes } = secToHoursMins(item.durationSec);
+                    const sceneOptions = missing
+                      ? [
+                          ...presetOptions,
+                          { value: item.presetId, label: `${item.presetId} (missing)` },
+                        ]
+                      : presetOptions;
+                    const sceneSelect = (
+                      <Select
+                        label={index === 0 ? (isUser ? "Scene" : "Preset") : undefined}
+                        style={isUser ? { width: "100%" } : { flex: 1 }}
+                        comboboxProps={isUser ? { position: "bottom-start" } : undefined}
+                        styles={
+                          isUser
+                            ? { option: { whiteSpace: "normal", height: "auto" } }
+                            : undefined
+                        }
+                        data={sceneOptions}
+                        value={item.presetId}
+                        onChange={(v) => v && updateItem(index, { presetId: v })}
+                        error={missing ? (isUser ? "Scene missing" : "Preset missing") : undefined}
+                      />
+                    );
                     return (
                       <Paper
                         key={item.id}
@@ -444,76 +492,65 @@ export function PlaylistsPage() {
                           background: "rgba(26, 27, 30, 0.6)",
                         }}
                       >
-                        <Group align="flex-end" wrap="nowrap" gap="xs">
-                          <Select
-                            label={index === 0 ? "Preset" : undefined}
-                            style={{ flex: 1 }}
-                            data={
-                              missing
-                                ? [
-                                    ...presetOptions,
-                                    { value: item.presetId, label: `${item.presetId} (missing)` },
-                                  ]
-                                : presetOptions
-                            }
-                            value={item.presetId}
-                            onChange={(v) => v && updateItem(index, { presetId: v })}
-                            error={missing ? "Preset missing" : undefined}
-                          />
-                          <NumberInput
-                            label={index === 0 ? "Hours" : undefined}
-                            value={hours}
-                            min={0}
-                            max={99}
-                            w={78}
-                            onChange={(v) => {
-                              const h = typeof v === "number" ? v : 0;
-                              updateItem(index, {
-                                durationSec: hoursMinsToSec(h, minutes),
-                              });
-                            }}
-                          />
-                          <NumberInput
-                            label={index === 0 ? "Mins" : undefined}
-                            value={minutes}
-                            min={0}
-                            max={59}
-                            w={78}
-                            onChange={(v) => {
-                              const m = typeof v === "number" ? v : 0;
-                              updateItem(index, {
-                                durationSec: hoursMinsToSec(hours, m),
-                              });
-                            }}
-                          />
-                          <ActionIcon
-                            variant="subtle"
-                            onClick={() => moveItem(index, -1)}
-                            disabled={index === 0}
-                          >
-                            <IconArrowUp size={16} />
-                          </ActionIcon>
-                          <ActionIcon
-                            variant="subtle"
-                            onClick={() => moveItem(index, 1)}
-                            disabled={index === draft.items.length - 1}
-                          >
-                            <IconArrowDown size={16} />
-                          </ActionIcon>
-                          <ActionIcon
-                            variant="subtle"
-                            color="red"
-                            onClick={() => removeItem(index)}
-                          >
-                            <IconTrash size={16} />
-                          </ActionIcon>
-                        </Group>
+                        <Stack gap="xs">
+                          {isUser && sceneSelect}
+                          <Group align="flex-end" wrap="nowrap" gap="xs">
+                            {!isUser && sceneSelect}
+                            <NumberInput
+                              label={index === 0 ? "Hours" : undefined}
+                              value={hours}
+                              min={0}
+                              max={99}
+                              w={78}
+                              onChange={(v) => {
+                                const h = typeof v === "number" ? v : 0;
+                                updateItem(index, {
+                                  durationSec: hoursMinsToSec(h, minutes),
+                                });
+                              }}
+                            />
+                            <NumberInput
+                              label={index === 0 ? "Mins" : undefined}
+                              value={minutes}
+                              min={0}
+                              max={59}
+                              w={78}
+                              onChange={(v) => {
+                                const m = typeof v === "number" ? v : 0;
+                                updateItem(index, {
+                                  durationSec: hoursMinsToSec(hours, m),
+                                });
+                              }}
+                            />
+                            <ActionIcon
+                              variant="subtle"
+                              onClick={() => moveItem(index, -1)}
+                              disabled={index === 0}
+                            >
+                              <IconArrowUp size={16} />
+                            </ActionIcon>
+                            <ActionIcon
+                              variant="subtle"
+                              onClick={() => moveItem(index, 1)}
+                              disabled={index === draft.items.length - 1}
+                            >
+                              <IconArrowDown size={16} />
+                            </ActionIcon>
+                            <ActionIcon
+                              variant="subtle"
+                              color="red"
+                              onClick={() => removeItem(index)}
+                            >
+                              <IconTrash size={16} />
+                            </ActionIcon>
+                          </Group>
+                        </Stack>
                       </Paper>
                     );
                   })}
                   {!draft.items.length && (
                     <Text c="dimmed" size="sm">
-                      Add presets to build the sequence.
+                      Add {isUser ? "scenes" : "presets"} to build the sequence.
                     </Text>
                   )}
                 </Stack>

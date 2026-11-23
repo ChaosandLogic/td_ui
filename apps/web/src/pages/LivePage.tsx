@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { isLookPage } from "@handoff/shared";
 import {
+  Badge,
   Chip,
   Divider,
   Group,
@@ -22,9 +24,11 @@ export function LivePage() {
   const [previewStream, setPreviewStream] = useState<PreviewStream>("visualisation");
   const sources = plugins.filter((p) => p.type === "source");
   // Sources: only the active source's Look. Effects/system: always show Look.
+  // The colour COMP's Look renders inside ColourRampEditor instead.
   // UI selects by plugin id; server sends Switch index over OSC (/ho/active/index).
   const lookPlugins = plugins.filter((p) => {
-    if (!p.params.some((x) => x.page === "Look")) return false;
+    if (p.type === "colour") return false;
+    if (!p.params.some((x) => isLookPage(x.page))) return false;
     if (p.type === "source") {
       return activeSource != null && p.id === activeSource;
     }
@@ -95,7 +99,7 @@ export function LivePage() {
               </Title>
               <Stack gap="lg">
                 {lookPlugins.map((plugin) => {
-                  const lookParams = plugin.params.filter((p) => p.page === "Look");
+                  const lookParams = plugin.params.filter((p) => isLookPage(p.page));
                   if (!lookParams.length) return null;
                   return (
                     <Stack key={plugin.id} gap="sm">
@@ -106,6 +110,13 @@ export function LivePage() {
                         <ParamControl
                           key={`${plugin.id}:${p.name}`}
                           param={p}
+                          badge={
+                            p.page === "User" ? (
+                              <Badge size="xs" variant="light" color="grape">
+                                User
+                              </Badge>
+                            ) : undefined
+                          }
                           onChange={(v) => setParam(plugin.id, p.name, v)}
                           onPulse={() => pulse(plugin.id, p.name)}
                         />
@@ -113,7 +124,7 @@ export function LivePage() {
                     </Stack>
                   );
                 })}
-                {!lookPlugins.some((p) => p.params.some((x) => x.page === "Look")) && (
+                {!lookPlugins.length && (
                   <Text c="dimmed" size="sm">
                     No Look parameters yet.
                   </Text>

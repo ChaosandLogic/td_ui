@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Role } from "./auth.js";
 
 /** Calendar date for a one-shot override (YYYY-MM-DD). */
 export const ScheduleDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -102,6 +103,7 @@ const ScheduleRuleFields = z.object({
   priority: z.number().int().default(0),
   timezone: z.string().default("UTC"),
   enabled: z.boolean().default(true),
+  createdBy: Role.default("admin"),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -127,7 +129,10 @@ const CreateScheduleFields = z.object({
   enabled: z.boolean().optional(),
 });
 
-export const CreateScheduleSchema = CreateScheduleFields.superRefine((data, ctx) => {
+export const CreateScheduleSchema = CreateScheduleFields.extend({
+  /** Honoured for admins only; end users always create end-user items. */
+  createdBy: Role.optional(),
+}).superRefine((data, ctx) => {
   refineScheduleTarget(
     {
       targetType: data.targetType ?? "playlist",

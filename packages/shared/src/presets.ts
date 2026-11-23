@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Role } from "./auth.js";
 import { ParamValue } from "./params.js";
 import {
   ColourRampKeysSchema,
@@ -19,6 +20,10 @@ export const PresetSchema = z.object({
   params: z.array(PresetParamSchema),
   rampKeys: ColourRampKeysSchema.nullable().optional(),
   rampOperand: ColourRampOperandSchema.nullable().optional(),
+  /** Shown to end users as a scene. */
+  public: z.boolean().default(false),
+  /** End-user presets are visible to and editable by every end user. */
+  createdBy: Role.default("admin"),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -30,7 +35,10 @@ export const CreatePresetSchema = z.object({
   params: z.array(PresetParamSchema).optional(),
   rampKeys: ColourRampKeysSchema.nullable().optional(),
   rampOperand: ColourRampOperandSchema.nullable().optional(),
+  public: z.boolean().optional(),
   fromCurrent: z.boolean().optional(),
+  /** Honoured for admins only; end users always create end-user items. */
+  createdBy: Role.optional(),
 });
 export type CreatePreset = z.infer<typeof CreatePresetSchema>;
 
@@ -40,5 +48,6 @@ export const UpdatePresetSchema = z.object({
   params: z.array(PresetParamSchema).optional(),
   rampKeys: ColourRampKeysSchema.nullable().optional(),
   rampOperand: ColourRampOperandSchema.nullable().optional(),
+  public: z.boolean().optional(),
 });
 export type UpdatePreset = z.infer<typeof UpdatePresetSchema>;

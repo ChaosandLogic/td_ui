@@ -1,4 +1,5 @@
 import type {
+  AuthStatus,
   ColourRamp,
   ColourRampKey,
   ColourRampOperand,
@@ -20,6 +21,8 @@ import type {
   Plugin,
 } from "@handoff/shared";
 
+export type PublicPreset = Pick<Preset, "id" | "name" | "activeSource" | "public" | "createdBy">;
+
 async function json<T>(res: Promise<Response>): Promise<T> {
   const response = await res;
   if (!response.ok) {
@@ -37,6 +40,28 @@ async function json<T>(res: Promise<Response>): Promise<T> {
 }
 
 export const api = {
+  authMe: () => json<AuthStatus>(fetch("/api/auth/me")),
+
+  login: (pin: string) =>
+    json<AuthStatus>(
+      fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      }),
+    ),
+
+  setPin: (pin: string, currentPin?: string) =>
+    json<AuthStatus>(
+      fetch("/api/auth/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin, currentPin }),
+      }),
+    ),
+
+  logout: () => json<AuthStatus>(fetch("/api/auth/logout", { method: "POST" })),
+
   plugins: () =>
     json<{ plugins: Plugin[]; activeSource: string | null }>(fetch("/api/plugins")),
 
@@ -83,6 +108,9 @@ export const api = {
 
   recallPreset: (id: string) =>
     json<Preset>(fetch(`/api/presets/${id}/recall`, { method: "POST" })),
+
+  /** End-user view: public and end-user presets, without stored param values. */
+  scenes: () => json<{ presets: PublicPreset[] }>(fetch("/api/presets")),
 
   colourRamp: () => json<ColourRampState>(fetch("/api/colour-ramp")),
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Role } from "./auth.js";
 
 export const PlaylistItemSchema = z.object({
   id: z.string(),
@@ -12,6 +13,7 @@ export const PlaylistSchema = z.object({
   name: z.string(),
   loop: z.boolean(),
   items: z.array(PlaylistItemSchema),
+  createdBy: Role.default("admin"),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -21,6 +23,8 @@ export const CreatePlaylistSchema = z.object({
   name: z.string().min(1),
   loop: z.boolean().optional(),
   items: z.array(PlaylistItemSchema.omit({ id: true })).optional(),
+  /** Honoured for admins only; end users always create end-user items. */
+  createdBy: Role.optional(),
 });
 export type CreatePlaylist = z.infer<typeof CreatePlaylistSchema>;
 

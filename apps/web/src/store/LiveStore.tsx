@@ -16,6 +16,7 @@ import type {
   ScheduleState,
   ServerToBrowserMessage,
 } from "@handoff/shared";
+import { useAuth } from "./Auth";
 
 type LiveState = {
   plugins: Plugin[];
@@ -47,6 +48,7 @@ function wsUrl(path: string) {
 }
 
 export function LiveStoreProvider({ children }: { children: ReactNode }) {
+  const { role, loading: authLoading } = useAuth();
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [activeSource, setActiveSourceState] = useState<string | null>(null);
   const [health, setHealth] = useState<ConnectionHealth>(defaultHealth);
@@ -130,6 +132,7 @@ export function LiveStoreProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
+    if (authLoading) return;
     let closed = false;
     let retry: number | undefined;
 
@@ -201,8 +204,11 @@ export function LiveStoreProvider({ children }: { children: ReactNode }) {
       closed = true;
       if (retry) clearTimeout(retry);
       wsRef.current?.close();
+      setSchedule(null);
+      setPlaylist(null);
     };
-  }, [applyLocalParam]);
+    // The server picks what this socket may see at connect, so reconnect on role change.
+  }, [applyLocalParam, role, authLoading]);
 
   const value = useMemo(
     () => ({

@@ -8,10 +8,12 @@ import {
   SegmentedControl,
   Slider,
   Stack,
+  Switch,
   Table,
   Text,
   TextInput,
   Title,
+  Tooltip,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
@@ -23,10 +25,13 @@ import {
 import {
   COLOUR_RAMP_SPEED_MAX,
   COLOUR_RAMP_SPEED_MIN,
+  isLookPage,
   type ColourRampKey,
   type ColourRampOperand,
 } from "@handoff/shared";
 import { api } from "../api";
+import { useLive } from "../store/LiveStore";
+import { ParamControl } from "./ParamControl";
 
 type KeyRow = ColourRampKey & { id: string };
 
@@ -67,16 +72,20 @@ function sameRgbByte(
   );
 }
 
-function RampColourField({
+export function RampColourField({
   r,
   g,
   b,
   onCommit,
+  label = "Colour",
+  w = 180,
 }: {
   r: number;
   g: number;
   b: number;
   onCommit: (rgb: [number, number, number]) => void;
+  label?: string;
+  w?: number | string;
 }) {
   const committed = rgbToHex(r, g, b);
   const [text, setText] = useState(committed);
@@ -97,7 +106,7 @@ function RampColourField({
 
   return (
     <ColorInput
-      label="Colour"
+      label={label}
       format="hex"
       value={text}
       onFocus={() => {
@@ -116,12 +125,12 @@ function RampColourField({
         setText(hex);
         apply(hex);
       }}
-      w={180}
+      w={w}
     />
   );
 }
 
-function gradientCss(keys: ColourRampKey[]) {
+export function gradientCss(keys: ColourRampKey[]) {
   const sorted = [...keys].sort((a, b) => a.pos - b.pos);
   if (!sorted.length) return "linear-gradient(90deg, #000, #fff)";
   const stops = sorted
@@ -164,6 +173,9 @@ function nextId() {
 
 export function ColourRampEditor() {
   const qc = useQueryClient();
+  const { plugins, setParam, pulse } = useLive();
+  const colourPlugin = plugins.find((p) => p.type === "colour");
+  const lookParams = colourPlugin?.params.filter((p) => isLookPage(p.page)) ?? [];
   const { data } = useQuery({
     queryKey: ["colour-ramp"],
     queryFn: api.colourRamp,
@@ -367,6 +379,12 @@ export function ColourRampEditor() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["colour-ramps"] }),
   });
 
+  const setPublic = useMutation({
+    mutationFn: ({ id, isPublic }: { id: string; isPublic: boolean }) =>
+      api.updateColourRamp(id, { public: isPublic }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["colour-ramps"] }),
+  });
+
   const strip = useMemo(() => gradientCss(stripIds(rows)), [rows]);
 
   return (
@@ -419,6 +437,18 @@ export function ColourRampEditor() {
             Stop
           </Button>
         </Group>
+        {colourPlugin && lookParams.length > 0 && (
+          <Stack gap="sm" mb="md">
+            {lookParams.map((p) => (
+              <ParamControl
+                key={`${colourPlugin.id}:${p.name}`}
+                param={p}
+                onChange={(v) => setParam(colourPlugin.id, p.name, v)}
+                onPulse={() => pulse(colourPlugin.id, p.name)}
+              />
+            ))}
+          </Stack>
+        )}
         <Stack gap="sm">
           {rows.map((k) => (
             <Group key={k.id} align="flex-end" wrap="nowrap" gap="sm">
@@ -487,6 +517,11 @@ export function ColourRampEditor() {
           <Table.Tr>
             <Table.Th>Name</Table.Th>
             <Table.Th>Keys</Table.Th>
+            <Table.Th>
+              <Tooltip label="Offer this palette on the end-user screen">
+                <span>Public</span>
+              </Tooltip>
+            </Table.Th>
             <Table.Th />
           </Table.Tr>
         </Table.Thead>
@@ -508,6 +543,16 @@ export function ColourRampEditor() {
                 />
               </Table.Td>
               <Table.Td>{ramp.keys.length}</Table.Td>
+              <Table.Td>
+                <Switch
+                  size="xs"
+                  checked={ramp.public}
+                  aria-label={`Show ${ramp.name} to end users`}
+                  onChange={(e) =>
+                    setPublic.mutate({ id: ramp.id, isPublic: e.currentTarget.checked })
+                  }
+                />
+              </Table.Td>
               <Table.Td>
                 <Group gap="xs" justify="flex-end">
                   <Button
@@ -534,7 +579,7 @@ export function ColourRampEditor() {
           ))}
           {!library?.ramps.length && (
             <Table.Tr>
-              <Table.Td colSpan={3}>
+              <Table.Td colSpan={4}>
                 <Text c="dimmed" size="sm">
                   No colour presets yet. Save the current ramp to reuse it on
                   other looks.

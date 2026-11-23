@@ -37,6 +37,8 @@ export const ColourRampSchema = z.object({
   keys: ColourRampKeysSchema,
   operand: ColourRampOperandSchema.default("add"),
   speed: ColourRampSpeedSchema.default(0),
+  /** Offered to end users as a palette. */
+  public: z.boolean().default(false),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -47,6 +49,7 @@ export const CreateColourRampSchema = z.object({
   keys: ColourRampKeysSchema.optional(),
   operand: ColourRampOperandSchema.optional(),
   speed: ColourRampSpeedSchema.optional(),
+  public: z.boolean().optional(),
   fromCurrent: z.boolean().optional(),
 });
 export type CreateColourRamp = z.infer<typeof CreateColourRampSchema>;
@@ -56,6 +59,7 @@ export const UpdateColourRampSchema = z.object({
   keys: ColourRampKeysSchema.optional(),
   operand: ColourRampOperandSchema.optional(),
   speed: ColourRampSpeedSchema.optional(),
+  public: z.boolean().optional(),
 });
 export type UpdateColourRamp = z.infer<typeof UpdateColourRampSchema>;
 

@@ -20,6 +20,7 @@ import { notifications } from "@mantine/notifications";
 import dayjs from "dayjs";
 import type { ScheduleRepeat } from "@handoff/shared";
 import { api } from "../api";
+import { EndUserBadge } from "../components/EndUserBadge";
 import { PageHeader } from "../components/PageHeader";
 import { useLive } from "../store/LiveStore";
 
@@ -34,7 +35,8 @@ function toDateString(value: Date | string | null): string | null {
   return dayjs(value).isValid() ? dayjs(value).format("YYYY-MM-DD") : null;
 }
 
-export function SchedulePage() {
+export function SchedulePage({ variant = "admin" }: { variant?: "admin" | "user" }) {
+  const isUser = variant === "user";
   const qc = useQueryClient();
   const { schedule: liveSchedule } = useLive();
   const { data } = useQuery({ queryKey: ["schedules"], queryFn: api.schedules });
@@ -56,8 +58,12 @@ export function SchedulePage() {
   );
 
   const state = liveSchedule ?? data?.state;
-  const rules = data?.rules ?? [];
+  const rules = useMemo(
+    () => (data?.rules ?? []).filter((r) => !isUser || r.createdBy === "user"),
+    [data, isUser],
+  );
   const playlists = playlistsData?.playlists ?? [];
+  const targetPlaylists = playlists.filter((p) => !isUser || p.createdBy === "user");
 
   const baselinePlaylist = playlists.find((p) => p.id === state?.baselinePlaylistId);
   const onBaseline =
@@ -96,10 +102,12 @@ export function SchedulePage() {
   const create = useMutation({
     mutationFn: () => {
       if (!playlistId) throw new Error("Playlist is required");
+      const createdBy = isUser ? ("user" as const) : undefined;
       if (repeat === "once") {
         const dateStr = toDateString(date);
         if (!dateStr) throw new Error("Date is required");
         return api.createSchedule({
+          createdBy,
           name,
           targetType: "playlist",
           playlistId,
@@ -116,6 +124,7 @@ export function SchedulePage() {
       if (repeat === "weekly") {
         if (!days.length) throw new Error("Pick at least one day");
         return api.createSchedule({
+          createdBy,
           name,
           targetType: "playlist",
           playlistId,
@@ -130,6 +139,7 @@ export function SchedulePage() {
         });
       }
       return api.createSchedule({
+        createdBy,
         name,
         targetType: "playlist",
         playlistId,
@@ -209,17 +219,18 @@ export function SchedulePage() {
   const nowPlayingTitle = (() => {
     if (state?.overrideUntil) return "Manual override";
     if (activeRule) return activeRule.name;
+    if (state?.activeRuleId) return "Scheduled override";
     if (onBaseline) return baselinePlaylist?.name ?? "Main playlist";
     return activePlaylist?.name ?? "Idle";
   })();
 
   const nowPlayingDetail = (() => {
-    if (activeRule) {
+    if (state?.activeRuleId) {
       return `Scheduled playlist · ${activePlaylist?.name ?? "—"}`;
     }
     if (onBaseline) return "Main playlist (continuous)";
     if (activePlaylist) return `Playlist · ${activePlaylist.name}`;
-    return "Set a main playlist to run continuously";
+    return isUser ? "Nothing scheduled" : "Set a main playlist to run continuously";
   })();
 
   const canCreate =
@@ -241,7 +252,10 @@ export function SchedulePage() {
   const renderRuleRows = (list: typeof rules) =>
     list.map((r) => (
       <Table.Tr key={r.id}>
-        <Table.Td>{r.name}</Table.Td>
+        <Table.Td>
+          {r.name}
+          {!isUser && <EndUserBadge createdBy={r.createdBy} />}
+        </Table.Td>
         <Table.Td>
           <Text size="sm">{targetLabel(r)}</Text>
         </Table.Td>
@@ -259,23 +273,27 @@ export function SchedulePage() {
 
   return (
     <>
-      <PageHeader
-        title="Schedule"
-        subtitle="A main playlist runs continuously. Playlist overrides can run once, daily, or weekly."
-      />
+      {!isUser && (
+        <>
+          <PageHeader
+            title="Schedule"
+            subtitle="A main playlist runs continuously. Playlist overrides can run once, daily, or weekly."
+          />
 
-      <Paper mb="lg">
-        <Select
-          label="Main playlist"
-          description="Plays indefinitely. Loop is enabled automatically when selected."
-          clearable
-          placeholder="Select a playlist…"
-          data={playlists.map((p) => ({ value: p.id, label: p.name }))}
-          value={state?.baselinePlaylistId ?? null}
-          onChange={(v) => setBaseline.mutate(v)}
-          disabled={setBaseline.isPending}
-        />
-      </Paper>
+          <Paper mb="lg">
+            <Select
+              label="Main playlist"
+              description="Plays indefinitely. Loop is enabled automatically when selected."
+              clearable
+              placeholder="Select a playlist…"
+              data={playlists.map((p) => ({ value: p.id, label: p.name }))}
+              value={state?.baselinePlaylistId ?? null}
+              onChange={(v) => setBaseline.mutate(v)}
+              disabled={setBaseline.isPending}
+            />
+          </Paper>
+        </>
+      )}
 
       <SimpleGrid cols={{ base: 1, sm: 3 }} mb="lg" spacing="md">
         <Paper>
@@ -308,7 +326,7 @@ export function SchedulePage() {
               ? `Until ${new Date(state.overrideUntil).toLocaleTimeString()}`
               : "Off"}
           </Text>
-          {state?.overrideUntil && (
+          {state?.overrideUntil && !isUser && (
             <Button size="xs" mt="sm" variant="light" onClick={() => clearOverride.mutate()}>
               Resume schedule
             </Button>
@@ -325,8 +343,8 @@ export function SchedulePage() {
             <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
             <Select
               label="Playlist"
-              placeholder="Select…"
-              data={playlists.map((p) => ({ value: p.id, label: p.name }))}
+              placeholder={targetPlaylists.length ? "Select…" : "Create a playlist first"}
+              data={targetPlaylists.map((p) => ({ value: p.id, label: p.name }))}
               value={playlistId}
               onChange={setPlaylistId}
             />

@@ -4,6 +4,9 @@ import { useLive } from "../store/LiveStore";
 
 export type PreviewStream = "animation" | "visualisation";
 
+/** No frame for this long on an open socket → treat it as dead and reconnect. */
+const STALL_MS = 6000;
+
 function previewWsUrl(stream: PreviewStream) {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   return `${proto}//${location.host}/ws?role=preview&stream=${stream}`;
@@ -19,6 +22,7 @@ export function Preview({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { health } = useLive();
   const [hasFrame, setHasFrame] = useState(false);
+  const [stalled, setStalled] = useState(false);
 
   useEffect(() => {
     let closed = false;
@@ -27,6 +31,21 @@ export function Preview({
     let latest: ArrayBuffer | null = null;
     let decoding = false;
     let shown = false;
+    let lastFrameAt = Date.now();
+    let isStalled = false;
+
+    const markStalled = (value: boolean) => {
+      if (isStalled === value) return;
+      isStalled = value;
+      setStalled(value);
+    };
+
+    const stallCheck = window.setInterval(() => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - lastFrameAt < STALL_MS) return;
+      markStalled(true);
+      ws.close();
+    }, 1000);
 
     const paint = async () => {
       if (decoding) return;
@@ -67,8 +86,13 @@ export function Preview({
     const connect = () => {
       ws = new WebSocket(previewWsUrl(stream));
       ws.binaryType = "arraybuffer";
+      ws.onopen = () => {
+        lastFrameAt = Date.now();
+      };
       ws.onmessage = (ev) => {
         if (!(ev.data instanceof ArrayBuffer)) return;
+        lastFrameAt = Date.now();
+        markStalled(false);
         latest = ev.data;
         void paint();
       };
@@ -81,6 +105,7 @@ export function Preview({
     return () => {
       closed = true;
       if (retry) clearTimeout(retry);
+      clearInterval(stallCheck);
       ws?.close();
     };
   }, [stream]);
@@ -93,10 +118,10 @@ export function Preview({
   return (
     <div className="preview-wrap">
       <canvas ref={canvasRef} aria-label={label ?? `${stream} preview`} />
-      {!hasFrame && (
+      {(!hasFrame || stalled) && (
         <Center style={{ position: "absolute", inset: 0 }}>
           <Text c="dimmed" size="sm">
-            Waiting for {label ?? stream}…
+            {hasFrame ? "Reconnecting…" : `Waiting for ${label ?? stream}…`}
           </Text>
         </Center>
       )}

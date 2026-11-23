@@ -6,3 +6,4 @@ export * from "./playlists.js";
 export * from "./schedules.js";
 export * from "./messages.js";
 export * from "./status.js";
+export * from "./auth.js";

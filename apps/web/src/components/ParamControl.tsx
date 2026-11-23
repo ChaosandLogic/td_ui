@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ParamDef, ParamValue } from "@handoff/shared";
 import {
   Button,
@@ -17,6 +18,10 @@ type Props = {
   onChange: (value: ParamValue) => void;
   onPulse?: () => void;
   readOnly?: boolean;
+  /** Shown next to the label. */
+  badge?: ReactNode;
+  /** Limit sliders to the end-user range (userMin/userMax) when set. */
+  userRange?: boolean;
 };
 
 function asNumber(v: ParamValue): number {
@@ -47,15 +52,23 @@ function hexToRgb(hex: string): number[] {
   return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 }
 
-export function ParamControl({ param, onChange, onPulse, readOnly }: Props) {
+export function ParamControl({ param, onChange, onPulse, readOnly, badge, userRange }: Props) {
   const disabled = readOnly || param.readOnly || param.page === "Status";
   const style = String(param.style);
+  const label: ReactNode = badge ? (
+    <Group gap={6} component="span" display="inline-flex">
+      {param.label}
+      {badge}
+    </Group>
+  ) : (
+    param.label
+  );
 
   if (style === "Pulse" || style === "Momentary") {
     return (
       <Stack gap={4}>
         <Text size="sm" fw={500}>
-          {param.label}
+          {label}
         </Text>
         <Button variant="light" disabled={disabled} onClick={onPulse}>
           Trigger
@@ -68,7 +81,7 @@ export function ParamControl({ param, onChange, onPulse, readOnly }: Props) {
     const on = asNumber(param.value) >= 0.5;
     return (
       <Switch
-        label={param.label}
+        label={label}
         checked={on}
         disabled={disabled}
         onChange={(e) => onChange(e.currentTarget.checked ? 1 : 0)}
@@ -81,7 +94,7 @@ export function ParamControl({ param, onChange, onPulse, readOnly }: Props) {
     const labels = param.menuLabels ?? names;
     return (
       <Select
-        label={param.label}
+        label={label}
         disabled={disabled}
         data={names.map((n, i) => ({ value: n, label: labels[i] ?? n }))}
         value={String(param.value ?? "")}
@@ -98,7 +111,7 @@ export function ParamControl({ param, onChange, onPulse, readOnly }: Props) {
     return (
       <Stack gap={6}>
         <ColorInput
-          label={param.label}
+          label={label}
           disabled={disabled}
           format="hex"
           value={rgbToHex(arr)}
@@ -132,7 +145,7 @@ export function ParamControl({ param, onChange, onPulse, readOnly }: Props) {
     return (
       <Stack gap={4}>
         <Text size="sm" fw={500}>
-          {param.label}
+          {label}
         </Text>
         <Group grow>
           {arr.map((n, i) => (
@@ -156,15 +169,15 @@ export function ParamControl({ param, onChange, onPulse, readOnly }: Props) {
   }
 
   if (style === "Float" || style === "Int") {
-    const min = param.min ?? 0;
-    const max = param.max ?? (style === "Int" ? 100 : 1);
+    const min = (userRange ? param.userMin : undefined) ?? param.min ?? 0;
+    const max = (userRange ? param.userMax : undefined) ?? param.max ?? (style === "Int" ? 100 : 1);
     const step = style === "Int" ? 1 : (max - min) / 200 || 0.01;
     const value = asNumber(param.value);
     return (
       <Stack gap={6}>
         <Group justify="space-between">
           <Text size="sm" fw={500}>
-            {param.label}
+            {label}
           </Text>
           <NumberInput
             size="xs"
@@ -196,7 +209,7 @@ export function ParamControl({ param, onChange, onPulse, readOnly }: Props) {
 
   return (
     <TextInput
-      label={param.label}
+      label={label}
       disabled={disabled}
       value={String(param.value ?? "")}
       onChange={(e) => onChange(e.currentTarget.value)}

@@ -163,6 +163,17 @@ export function createDb() {
   if (!hasColumn(sqlite, "colour_ramps", "speed")) {
     sqlite.exec(`ALTER TABLE colour_ramps ADD COLUMN speed REAL NOT NULL DEFAULT 0`);
   }
+  if (!hasColumn(sqlite, "presets", "public")) {
+    sqlite.exec(`ALTER TABLE presets ADD COLUMN public INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!hasColumn(sqlite, "colour_ramps", "public")) {
+    sqlite.exec(`ALTER TABLE colour_ramps ADD COLUMN public INTEGER NOT NULL DEFAULT 0`);
+  }
+  for (const table of ["presets", "playlists", "schedules"]) {
+    if (!hasColumn(sqlite, table, "created_by")) {
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN created_by TEXT NOT NULL DEFAULT 'admin'`);
+    }
+  }
 
   return drizzle(sqlite, { schema });
 }

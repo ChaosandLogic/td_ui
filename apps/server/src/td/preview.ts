@@ -8,6 +8,7 @@ const STREAM_IDS: Record<number, PreviewStream> = {
 };
 
 const MAX_BUFFERED_BYTES = 1024 * 1024;
+const PING_INTERVAL_MS = 15_000;
 
 /** Relays tagged JPEG frames from TD to browser clients by preview stream. */
 export class PreviewRelay {
@@ -15,6 +16,27 @@ export class PreviewRelay {
   private onDemand: ((stream: PreviewStream | null) => void) | null = null;
   /** Most recently subscribed stream — wins when both briefly coexist during UI remount. */
   private lastSubscribed: PreviewStream | null = null;
+  /** Sockets that answered the last ping; half-open ones are terminated. */
+  private alive = new WeakSet<WebSocket>();
+
+  constructor() {
+    setInterval(() => {
+      for (const set of this.clients.values()) {
+        for (const client of set) {
+          if (!this.alive.has(client)) {
+            client.terminate();
+            continue;
+          }
+          this.alive.delete(client);
+          try {
+            client.ping();
+          } catch {
+            client.terminate();
+          }
+        }
+      }
+    }, PING_INTERVAL_MS).unref();
+  }
 
   /** Called whenever the set of subscribed preview streams changes. */
   setDemandHandler(handler: (stream: PreviewStream | null) => void) {
@@ -46,6 +68,8 @@ export class PreviewRelay {
       this.clients.set(stream, set);
     }
     set.add(socket);
+    this.alive.add(socket);
+    socket.on("pong", () => this.alive.add(socket));
     this.lastSubscribed = stream;
     this.notifyDemand();
     socket.on("close", () => {

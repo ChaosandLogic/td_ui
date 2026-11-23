@@ -166,11 +166,25 @@ On each plugin COMP, create custom parameter pages named exactly:
 
 | Page     | Audience                         |
 |----------|----------------------------------|
-| `Look`   | Creative controls (operators)    |
+| `Look`   | Creative controls (admins). Pages named `Look <anything>` (e.g. `Look Interference`) count as Look too. |
+| `User`   | Creative controls end users may also change on the simplified screen (`/`). Admins see them alongside Look. End users are limited to each parameter's **slider range** (`normMin`/`normMax`); admins keep the hard `min`/`max`. The label is what end users see. |
 | `Config` | Admin / install settings         |
 | `Status` | Read-only health metrics         |
 
+Look and User parameters are both captured by Look presets.
+
 Add a custom menu/str `Plugintype` with values: `source`, `effect`, `system`, `output`.
+
+## Colour ramp COMP
+
+`colourRamp/` (sibling of `handoffBridge`, bridge par `Colourpath`) sits between `cross1` and the outputs and composites a ramp over the effect.
+
+| Page | Purpose |
+|------|---------|
+| `Look` / `Config` / `Status` | Scanned like a plugin (type `colour`). `Look` pars render in the web UI's **Colour ramp** panel, are saved in Look presets, and set via `/ho/colourRamp/<ParName>`. |
+| `Ramp` | `Mode` (off/add/multiply), `Speed`, `Speedscale`. Not scanned — `Mode` and `Speed` are written by the server's colour ramp state (and colour presets) through `setRampKeys`. |
+
+The keys live in `colourRamp/keys` (`pos r g b a`), rewritten by the bridge on every ramp change. To add a control to the Colour ramp panel, add a custom par on the `Look` page and drive something inside the COMP from it (e.g. `Intensity` → `level_intensity.brightness1`).
 
 ## Preview (switched)
 

@@ -4,8 +4,10 @@ import type {
   CreatePlaylist,
   Playlist,
   PlaylistItem,
+  Role,
   UpdatePlaylist,
 } from "@handoff/shared";
+import { parseRole } from "../access.js";
 import type { Db } from "../db/index.js";
 import { schema } from "../db/index.js";
 import type { PresetService } from "./presets.js";
@@ -17,6 +19,7 @@ function rowToPlaylist(row: typeof schema.playlists.$inferSelect): Playlist {
     name: row.name,
     loop: row.loop === 1,
     items: JSON.parse(row.itemsJson) as PlaylistItem[],
+    createdBy: parseRole(row.createdBy),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -52,7 +55,7 @@ export class PlaylistService {
     return row ? rowToPlaylist(row) : undefined;
   }
 
-  create(input: CreatePlaylist): Playlist {
+  create(input: CreatePlaylist, createdBy: Role = "admin"): Playlist {
     const now = new Date().toISOString();
     const items = normalizeItems(input.items ?? []);
     this.assertPresetsExist(items);
@@ -61,6 +64,7 @@ export class PlaylistService {
       name: input.name,
       loop: input.loop ?? true,
       items,
+      createdBy,
       createdAt: now,
       updatedAt: now,
     };
@@ -71,6 +75,7 @@ export class PlaylistService {
         name: playlist.name,
         loop: playlist.loop ? 1 : 0,
         itemsJson: JSON.stringify(playlist.items),
+        createdBy: playlist.createdBy,
         createdAt: playlist.createdAt,
         updatedAt: playlist.updatedAt,
       })

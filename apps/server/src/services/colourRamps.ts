@@ -53,6 +53,7 @@ function rowToRamp(row: typeof schema.colourRamps.$inferSelect): ColourRamp {
     keys: JSON.parse(row.keysJson) as ColourRampKey[],
     operand: normalizeOperand(row.operand),
     speed: normalizeSpeed(row.speed),
+    public: row.public === 1,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -172,6 +173,7 @@ export class ColourRampService {
       keys,
       operand: normalizeOperand(operand),
       speed: normalizeSpeed(speed),
+      public: input.public ?? false,
       createdAt: now,
       updatedAt: now,
     };
@@ -183,6 +185,7 @@ export class ColourRampService {
         keysJson: JSON.stringify(ramp.keys),
         operand: ramp.operand,
         speed: ramp.speed,
+        public: ramp.public ? 1 : 0,
         createdAt: ramp.createdAt,
         updatedAt: ramp.updatedAt,
       })
@@ -199,6 +202,7 @@ export class ColourRampService {
       keys: input.keys ? normalizeKeys(input.keys) : existing.keys,
       operand: input.operand ? normalizeOperand(input.operand) : existing.operand,
       speed: input.speed !== undefined ? normalizeSpeed(input.speed) : existing.speed,
+      public: input.public ?? existing.public,
       updatedAt: new Date().toISOString(),
     };
     this.db
@@ -208,6 +212,7 @@ export class ColourRampService {
         keysJson: JSON.stringify(updated.keys),
         operand: updated.operand,
         speed: updated.speed,
+        public: updated.public ? 1 : 0,
         updatedAt: updated.updatedAt,
       })
       .where(eq(schema.colourRamps.id, id))

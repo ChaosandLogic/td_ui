@@ -1,9 +1,10 @@
-import type {
-  ConnectionHealth,
-  ParamDef,
-  ParamValue,
-  Plugin,
-  PluginStatus,
+import {
+  isLookPage,
+  type ConnectionHealth,
+  type ParamDef,
+  type ParamValue,
+  type Plugin,
+  type PluginStatus,
 } from "@handoff/shared";
 import { EventEmitter } from "node:events";
 
@@ -65,7 +66,7 @@ export class Registry extends EventEmitter {
     const out: Array<{ pluginId: string; name: string; value: ParamValue }> = [];
     for (const plugin of this.plugins.values()) {
       for (const p of plugin.params) {
-        if (p.page === "Look") {
+        if (isLookPage(p.page)) {
           out.push({ pluginId: plugin.id, name: p.name, value: p.value });
         }
       }

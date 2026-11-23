@@ -4,14 +4,17 @@ import {
   Button,
   Group,
   Stack,
+  Switch,
   Table,
   Text,
   TextInput,
   Title,
+  Tooltip,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconDeviceFloppy, IconPlayerPlay, IconTrash } from "@tabler/icons-react";
 import { api } from "../api";
+import { EndUserBadge } from "./EndUserBadge";
 
 type Props = {
   /** When false, hide the save-current form (library / manage pages). */
@@ -61,6 +64,12 @@ export function LookPresetsPanel({
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["presets"] }),
   });
 
+  const setPublic = useMutation({
+    mutationFn: ({ id, isPublic }: { id: string; isPublic: boolean }) =>
+      api.updatePreset(id, { public: isPublic }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["presets"] }),
+  });
+
   return (
     <Stack gap="sm">
       <Title order={4}>{title}</Title>
@@ -91,6 +100,11 @@ export function LookPresetsPanel({
             <Table.Th>Name</Table.Th>
             <Table.Th>Source</Table.Th>
             <Table.Th>Params</Table.Th>
+            <Table.Th>
+              <Tooltip label="Offer this preset as a scene on the end-user screen">
+                <span>Scene</span>
+              </Tooltip>
+            </Table.Th>
             {!showSave && <Table.Th>Updated</Table.Th>}
             <Table.Th />
           </Table.Tr>
@@ -102,6 +116,8 @@ export function LookPresetsPanel({
                 <TextInput
                   variant="unstyled"
                   defaultValue={p.name}
+                  rightSection={<EndUserBadge createdBy={p.createdBy} />}
+                  rightSectionWidth={p.createdBy === "user" ? 72 : undefined}
                   onBlur={(e) => {
                     if (e.currentTarget.value !== p.name) {
                       rename.mutate({
@@ -114,6 +130,16 @@ export function LookPresetsPanel({
               </Table.Td>
               <Table.Td>{p.activeSource ?? "—"}</Table.Td>
               <Table.Td>{p.params.length}</Table.Td>
+              <Table.Td>
+                <Switch
+                  size="xs"
+                  checked={p.public}
+                  aria-label={`Show ${p.name} to end users`}
+                  onChange={(e) =>
+                    setPublic.mutate({ id: p.id, isPublic: e.currentTarget.checked })
+                  }
+                />
+              </Table.Td>
               {!showSave && (
                 <Table.Td>
                   <Text size="sm" c="dimmed">
@@ -148,7 +174,7 @@ export function LookPresetsPanel({
           ))}
           {!data?.presets.length && (
             <Table.Tr>
-              <Table.Td colSpan={showSave ? 4 : 5}>
+              <Table.Td colSpan={showSave ? 5 : 6}>
                 <Text c="dimmed" size="sm">
                   {showSave
                     ? "No presets yet. Tune the look on the left, then save it here."

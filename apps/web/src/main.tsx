@@ -7,6 +7,7 @@ import { Notifications } from "@mantine/notifications";
 import { DatesProvider } from "@mantine/dates";
 import { App } from "./App";
 import { LiveStoreProvider } from "./store/LiveStore";
+import { AuthProvider } from "./store/Auth";
 import { theme } from "./theme";
 
 import "@mantine/core/styles.css";
@@ -27,9 +28,11 @@ createRoot(document.getElementById("root")!).render(
         <Notifications position="top-right" />
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>
-            <LiveStoreProvider>
-              <App />
-            </LiveStoreProvider>
+            <AuthProvider>
+              <LiveStoreProvider>
+                <App />
+              </LiveStoreProvider>
+            </AuthProvider>
           </BrowserRouter>
         </QueryClientProvider>
       </DatesProvider>

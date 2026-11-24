@@ -98,6 +98,10 @@ export function registerBrowserWs(
     toAll({ type: "schedule", state });
   });
 
+  scheduler.on("archivedOneOffs", (names: string[]) => {
+    toAll({ type: "scheduleArchived", names });
+  });
+
   playlistPlayer.on("state", (state: PlaylistPlaybackState) => {
     toAll({ type: "playlist", state });
   });
@@ -155,7 +159,10 @@ export function registerBrowserWs(
           osc.sendPulse(msg.pluginId, msg.name);
         }
       } catch (err) {
-        console.warn("[browser-ws] bad message", err);
+        // Log a string. Node 25's util.inspect throws while printing a ZodError,
+        // and that throw escapes this catch and kills the process.
+        const detail = err instanceof Error ? err.message : "invalid message";
+        console.warn("[browser-ws] bad message", detail);
       }
     });
 

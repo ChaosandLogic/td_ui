@@ -107,7 +107,10 @@ export class TdLink {
         const parsed = TdToServerMessageSchema.parse(JSON.parse(text));
         this.handleMessage(parsed);
       } catch (err) {
-        console.warn("[td] invalid message", err);
+        // Log a string. Node 25's util.inspect throws while printing a ZodError
+        // and that throw kills the process.
+        const detail = err instanceof Error ? err.message : "invalid message";
+        console.warn("[td] invalid message", detail);
       }
     });
 

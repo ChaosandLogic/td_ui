@@ -61,6 +61,10 @@ export const ServerToBrowserMessageSchema = z.discriminatedUnion("type", [
     state: ScheduleStateSchema,
   }),
   z.object({
+    type: z.literal("scheduleArchived"),
+    names: z.array(z.string()),
+  }),
+  z.object({
     type: z.literal("playlist"),
     state: PlaylistPlaybackStateSchema,
   }),

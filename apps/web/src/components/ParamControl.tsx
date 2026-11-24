@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ParamDef, ParamValue } from "@handoff/shared";
 import {
   Button,
@@ -39,17 +39,88 @@ function asNumArray(v: ParamValue, size: number): number[] {
   return Array.from({ length: size }, () => 0);
 }
 
+function clamp01(n: number) {
+  return Math.min(1, Math.max(0, n));
+}
+
 function rgbToHex(rgb: number[]): string {
   const to = (n: number) =>
-    Math.round(Math.min(1, Math.max(0, n)) * 255)
+    Math.round(clamp01(n) * 255)
       .toString(16)
       .padStart(2, "0");
   return `#${to(rgb[0] ?? 0)}${to(rgb[1] ?? 0)}${to(rgb[2] ?? 0)}`;
 }
 
-function hexToRgb(hex: string): number[] {
-  const h = hex.replace("#", "");
-  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+/** Complete hex only. A half-typed value is not a colour, and must not be sent. */
+function hexToRgb(hex: string): [number, number, number] | null {
+  let h = hex.trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{3}$/.test(h)) {
+    h = h
+      .split("")
+      .map((c) => c + c)
+      .join("");
+  }
+  if (!/^[0-9a-fA-F]{6}$/.test(h)) return null;
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as [
+    number,
+    number,
+    number,
+  ];
+}
+
+function sameRgbByte(a: number[], b: number[]) {
+  return [0, 1, 2].every(
+    (i) => Math.round(clamp01(a[i] ?? 0) * 255) === Math.round(clamp01(b[i] ?? 0) * 255),
+  );
+}
+
+function RgbHexField({
+  label,
+  disabled,
+  rgb,
+  onCommit,
+}: {
+  label: ReactNode;
+  disabled?: boolean;
+  rgb: number[];
+  onCommit: (rgb: [number, number, number]) => void;
+}) {
+  const committed = rgbToHex(rgb);
+  const [text, setText] = useState(committed);
+  const focused = useRef(false);
+
+  // Hold the string being typed. Driving the field from RGB snaps it back
+  // to the last complete colour on every keystroke.
+  useEffect(() => {
+    if (!focused.current) setText(committed);
+  }, [committed]);
+
+  return (
+    <ColorInput
+      label={label}
+      disabled={disabled}
+      format="hex"
+      value={text}
+      onFocus={() => {
+        focused.current = true;
+      }}
+      onBlur={() => {
+        focused.current = false;
+        const next = hexToRgb(text);
+        if (next) {
+          if (!sameRgbByte(next, rgb)) onCommit(next);
+          setText(rgbToHex(next));
+        } else {
+          setText(committed);
+        }
+      }}
+      onChange={(hex) => {
+        setText(hex);
+        const next = hexToRgb(hex);
+        if (next && !sameRgbByte(next, rgb)) onCommit(next);
+      }}
+    />
+  );
 }
 
 export function ParamControl({ param, onChange, onPulse, readOnly, badge, userRange }: Props) {
@@ -110,15 +181,11 @@ export function ParamControl({ param, onChange, onPulse, readOnly, badge, userRa
     const arr = asNumArray(param.value, style === "RGBA" ? 4 : 3);
     return (
       <Stack gap={6}>
-        <ColorInput
+        <RgbHexField
           label={label}
           disabled={disabled}
-          format="hex"
-          value={rgbToHex(arr)}
-          onChange={(hex) => {
-            const rgb = hexToRgb(hex);
-            onChange(style === "RGBA" ? [...rgb, arr[3] ?? 1] : rgb);
-          }}
+          rgb={arr}
+          onCommit={(rgb) => onChange(style === "RGBA" ? [...rgb, arr[3] ?? 1] : rgb)}
         />
         {style === "RGBA" && (
           <NumberInput

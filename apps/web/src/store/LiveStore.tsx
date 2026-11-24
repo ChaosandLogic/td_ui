@@ -8,6 +8,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { notifications } from "@mantine/notifications";
 import type {
   ConnectionHealth,
   ParamValue,
@@ -49,6 +51,7 @@ function wsUrl(path: string) {
 
 export function LiveStoreProvider({ children }: { children: ReactNode }) {
   const { role, loading: authLoading } = useAuth();
+  const qc = useQueryClient();
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [activeSource, setActiveSourceState] = useState<string | null>(null);
   const [health, setHealth] = useState<ConnectionHealth>(defaultHealth);
@@ -58,6 +61,8 @@ export function LiveStoreProvider({ children }: { children: ReactNode }) {
   const wsRef = useRef<WebSocket | null>(null);
   const throttleRef = useRef<Map<string, number>>(new Map());
   const pendingRef = useRef<Map<string, ParamValue>>(new Map());
+  const qcRef = useRef(qc);
+  qcRef.current = qc;
 
   const send = useCallback((msg: unknown) => {
     const ws = wsRef.current;
@@ -186,6 +191,20 @@ export function LiveStoreProvider({ children }: { children: ReactNode }) {
             case "schedule":
               setSchedule(msg.state);
               break;
+            case "scheduleArchived": {
+              const names = msg.names;
+              if (names.length) {
+                void qcRef.current.invalidateQueries({ queryKey: ["schedules"] });
+                notifications.show({
+                  color: "gray",
+                  message:
+                    names.length === 1
+                      ? `Archived “${names[0]}”`
+                      : `Archived ${names.length} finished one-offs`,
+                });
+              }
+              break;
+            }
             case "playlist":
               setPlaylist(msg.state);
               break;

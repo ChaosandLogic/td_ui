@@ -219,8 +219,24 @@ export class Scheduler extends EventEmitter {
     this.evaluate();
   }
 
+  /** Drop one-off rules whose window has ended — no need to keep them around. */
+  private archivePastOneOffs(now: DateTime): string[] {
+    const archived: string[] = [];
+    for (const rule of this.schedules.list()) {
+      if (rule.repeat !== "once") continue;
+      const window = onceWindow(rule);
+      if (!window || now >= window.endAt) {
+        if (this.schedules.delete(rule.id)) archived.push(rule.name);
+      }
+    }
+    if (archived.length) this.emit("archivedOneOffs", archived);
+    return archived;
+  }
+
   evaluate() {
     const now = DateTime.now();
+    this.archivePastOneOffs(now);
+
     const fallbackId = this.settings.get("fallbackPresetId") || null;
     const baselineId = this.settings.get("baselinePlaylistId") || null;
     this.state.fallbackPresetId = fallbackId || null;

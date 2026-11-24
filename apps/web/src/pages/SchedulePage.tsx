@@ -15,8 +15,9 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
-import { DatePickerInput, TimeInput } from "@mantine/dates";
+import { DatePickerInput, TimePicker } from "@mantine/dates";
 import { notifications } from "@mantine/notifications";
+import { IconClock } from "@tabler/icons-react";
 import dayjs from "dayjs";
 import type { ScheduleRepeat } from "@handoff/shared";
 import { api } from "../api";
@@ -33,6 +34,93 @@ function toDateString(value: Date | string | null): string | null {
     return m ? m[1] : dayjs(value).isValid() ? dayjs(value).format("YYYY-MM-DD") : null;
   }
   return dayjs(value).isValid() ? dayjs(value).format("YYYY-MM-DD") : null;
+}
+
+function hmToMinutes(hm: string): number {
+  const [h, m] = hm.split(":").map(Number);
+  return h * 60 + m;
+}
+
+function isHm(value: string): boolean {
+  return /^\d{2}:\d{2}$/.test(value);
+}
+
+function ScheduleTimePicker({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <TimePicker
+      label={label}
+      value={value}
+      onChange={onChange}
+      withDropdown
+      format="24h"
+      minutesStep={5}
+      hoursInputLabel={`${label} hour`}
+      minutesInputLabel={`${label} minute`}
+      rightSection={<IconClock size={16} stroke={1.5} />}
+      rightSectionPointerEvents="none"
+      popoverProps={{ withinPortal: true, position: "bottom-start" }}
+    />
+  );
+}
+
+function addDays(dateStr: string, days: number): string {
+  return dayjs(dateStr).add(days, "day").format("YYYY-MM-DD");
+}
+
+/** Current calendar date + HH:MM in an IANA timezone. */
+function nowInZone(timeZone: string): { date: string; hm: string } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "00";
+  return {
+    date: `${get("year")}-${get("month")}-${get("day")}`,
+    hm: `${get("hour")}:${get("minute")}`,
+  };
+}
+
+/**
+ * True once a one-off window has ended (mirrors server overnight rules:
+ * equal start/end → next midnight; end ≤ start → ends next day).
+ */
+function isOncePast(rule: {
+  date?: string | null;
+  startTime: string;
+  endTime: string;
+  timezone: string;
+}): boolean {
+  if (!rule.date) return true;
+  const zone = rule.timezone || "UTC";
+  const now = nowInZone(zone);
+  const startM = hmToMinutes(rule.startTime);
+  const endM = hmToMinutes(rule.endTime);
+
+  let endDate = rule.date;
+  let endHm = rule.endTime;
+  if (startM === endM) {
+    endDate = addDays(rule.date, 1);
+    endHm = "00:00";
+  } else if (endM <= startM) {
+    endDate = addDays(rule.date, 1);
+  }
+
+  if (now.date !== endDate) return now.date > endDate;
+  return now.hm >= endHm;
 }
 
 export function SchedulePage({ variant = "admin" }: { variant?: "admin" | "user" }) {
@@ -71,32 +159,22 @@ export function SchedulePage({ variant = "admin" }: { variant?: "admin" | "user"
     !!state?.baselinePlaylistId &&
     state.activePlaylistId === state.baselinePlaylistId;
 
-  const today = dayjs().format("YYYY-MM-DD");
   const recurring = useMemo(
     () => rules.filter((r) => r.repeat === "daily" || r.repeat === "weekly"),
     [rules],
   );
+  // Recompute when live schedule ticks so finished windows drop out (and get archived).
+  const scheduleTick = state?.nextAt ?? state?.activeRuleId ?? null;
   const upcomingOnce = useMemo(
     () =>
       [...rules]
-        .filter((r) => r.repeat === "once" && r.enabled && (r.date ?? "") >= today)
+        .filter((r) => r.repeat === "once" && r.enabled && !isOncePast(r))
         .sort((a, b) =>
           (a.date ?? "") === (b.date ?? "")
             ? a.startTime.localeCompare(b.startTime)
             : (a.date ?? "").localeCompare(b.date ?? ""),
         ),
-    [rules, today],
-  );
-  const pastOnce = useMemo(
-    () =>
-      [...rules]
-        .filter((r) => r.repeat === "once" && (!r.enabled || (r.date ?? "") < today))
-        .sort(
-          (a, b) =>
-            (b.date ?? "").localeCompare(a.date ?? "") ||
-            b.startTime.localeCompare(a.startTime),
-        ),
-    [rules, today],
+    [rules, scheduleTick],
   );
 
   const create = useMutation({
@@ -236,6 +314,8 @@ export function SchedulePage({ variant = "admin" }: { variant?: "admin" | "user"
   const canCreate =
     !!name &&
     !!playlistId &&
+    isHm(startTime) &&
+    isHm(endTime) &&
     !create.isPending &&
     (repeat === "once"
       ? !!toDateString(date)
@@ -400,30 +480,26 @@ export function SchedulePage({ variant = "admin" }: { variant?: "admin" | "user"
               </Text>
             )}
             <Group grow>
-              <TimeInput
-                label="Start"
-                value={startTime}
-                onChange={(e) => setStartTime(e.currentTarget.value)}
-              />
-              <TimeInput
-                label="End"
-                value={endTime}
-                onChange={(e) => setEndTime(e.currentTarget.value)}
-              />
+              <ScheduleTimePicker label="Start" value={startTime} onChange={setStartTime} />
+              <ScheduleTimePicker label="End" value={endTime} onChange={setEndTime} />
             </Group>
-            <Group grow>
-              <NumberInput
-                label="Priority"
-                description="Higher wins if windows overlap"
-                value={priority}
-                onChange={setPriority}
-              />
-              <TextInput
-                label="Timezone"
-                value={timezone}
-                onChange={(e) => setTimezone(e.currentTarget.value)}
-              />
-            </Group>
+            <div>
+              <Group grow>
+                <NumberInput
+                  label="Priority"
+                  value={priority}
+                  onChange={setPriority}
+                />
+                <TextInput
+                  label="Timezone"
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.currentTarget.value)}
+                />
+              </Group>
+              <Text size="xs" c="dimmed" mt={4}>
+                Higher priority wins if windows overlap
+              </Text>
+            </div>
             <Button
               disabled={!canCreate}
               loading={create.isPending}
@@ -483,26 +559,6 @@ export function SchedulePage({ variant = "admin" }: { variant?: "admin" | "user"
           </Text>
         )}
       </Paper>
-
-      {pastOnce.length > 0 && (
-        <Paper>
-          <Title order={4} mb="sm">
-            Past one-offs
-          </Title>
-          <Table striped>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Name</Table.Th>
-                <Table.Th>Playlist</Table.Th>
-                <Table.Th>When</Table.Th>
-                <Table.Th>Pri</Table.Th>
-                <Table.Th />
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>{renderRuleRows(pastOnce)}</Table.Tbody>
-          </Table>
-        </Paper>
-      )}
     </>
   );
 }

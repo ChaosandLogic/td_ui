@@ -71,7 +71,7 @@ function Get-Screens {
     $adapters[$dev.DeviceName] = ($labels -join " ")
     $i++
   }
-  $virtualPattern = "virtual|indirect|iddsample|usbmmid|parsec|spacedesk|dummy|indirect display"
+  $virtualPattern = "vdd|mtt|virtual|indirect|iddsample|usbmmid|parsec|spacedesk|dummy"
   return @(
     [System.Windows.Forms.Screen]::AllScreens | ForEach-Object {
       $adapter = $adapters[$_.DeviceName]

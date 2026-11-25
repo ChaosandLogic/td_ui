@@ -19,7 +19,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if (-not $ToePath) {
-  $ToePath = "C:\Users\Accenture_LED\Documents\TD_UI\td_ui\touchdesigner\accenture-Glen.toe"
+  $ToePath = "C:\Users\Glen-M\Handoff\touchdesigner\accenture-Glen.toe"
 }
 $ToePath = (Resolve-Path -LiteralPath $ToePath).Path
 
@@ -102,7 +102,12 @@ $screen = $screens[$Display - 1]
 $bounds = $screen.Bounds
 Write-Host ("Display {0}: {1}x{2} at {3},{4}" -f $Display, $bounds.Width, $bounds.Height, $bounds.X, $bounds.Y)
 Write-Host "Starting $PlayerExe"
-$proc = Start-Process -FilePath $PlayerExe -ArgumentList "`"$ToePath`"", "-perform" -PassThru
+# TouchPlayer is already perform-only and rejects -perform. Full TouchDesigner needs it.
+$launchArgs = @($ToePath)
+if ((Split-Path -Leaf $PlayerExe) -eq "TouchDesigner.exe") {
+  $launchArgs += "-perform"
+}
+$proc = Start-Process -FilePath $PlayerExe -ArgumentList $launchArgs -PassThru
 
 $hwnd = [IntPtr]::Zero
 foreach ($try in 1..40) {

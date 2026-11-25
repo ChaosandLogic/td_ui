@@ -14,15 +14,13 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
   throw "Run this from an elevated PowerShell window: right-click PowerShell, then Run as administrator."
 }
 
-$userNpm = Join-Path $env:APPDATA "npm"
-if ($userNpm -and (Test-Path $userNpm) -and ($env:PATH -notlike "*${userNpm}*")) {
-  $env:PATH = "$userNpm;$env:PATH"
+$Npm = $null
+foreach ($root in @($env:ProgramW6432, ${env:ProgramFiles}, 'C:\Program Files')) {
+  if (-not $root) { continue }
+  $candidate = Join-Path $root 'nodejs\npm.cmd'
+  if (Test-Path -LiteralPath $candidate -ErrorAction SilentlyContinue) { $Npm = $candidate; break }
 }
-$Npm = @(
-  (Join-Path $userNpm "npm.cmd"),
-  (Join-Path $env:ProgramFiles "nodejs\npm.cmd")
-) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-if (-not $Npm) { throw "Could not find npm.cmd." }
+if (-not $Npm) { throw "Could not find npm.cmd. Expected it in C:\Program Files\nodejs." }
 
 $ServerDir = Resolve-Path (Join-Path $PSScriptRoot "..")
 $Entry = Join-Path $ServerDir "dist\index.js"

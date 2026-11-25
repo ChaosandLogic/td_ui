@@ -19,32 +19,55 @@ function Wait-IfOwnWindow {
 
 function Resolve-Tool {
   param([Parameter(Mandatory)][string]$Name)
-  # An elevated window can have a different profile, so the user PATH and APPDATA
-  # often do not point at the account that installed pnpm.
-  $candidates = @(
-    "$env:APPDATA\npm\$Name.cmd",
-    "$env:LOCALAPPDATA\pnpm\$Name.cmd",
-    "$env:LOCALAPPDATA\pnpm\$Name.exe",
-    "$env:ProgramFiles\nodejs\$Name.cmd",
-    "$env:ProgramFiles\nodejs\$Name.exe"
-  )
-  Get-ChildItem -Path @(
-    "$env:SystemDrive\Users\*\AppData\Roaming\npm\$Name.cmd",
-    "$env:SystemDrive\Users\*\AppData\Local\pnpm\$Name.exe"
-  ) -ErrorAction SilentlyContinue | ForEach-Object { $candidates += $_.FullName }
+  # 32-bit PowerShell sets ProgramFiles to "Program Files (x86)", which hides
+  # the 64-bit Node install. Elevated windows also have a different user profile.
+  $dirs = New-Object System.Collections.Generic.List[string]
+  foreach ($root in @($env:ProgramW6432, ${env:ProgramFiles}, 'C:\Program Files')) {
+    if ($root) { $dirs.Add((Join-Path $root 'nodejs')) }
+  }
+  try {
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+      [Microsoft.Win32.RegistryHive]::LocalMachine,
+      [Microsoft.Win32.RegistryView]::Registry64
+    )
+    $key = $base.OpenSubKey('SOFTWARE\Node.js')
+    if ($key) {
+      $install = [string]$key.GetValue('InstallPath')
+      if ($install) { $dirs.Add($install.TrimEnd('\')) }
+    }
+  } catch {}
+  if ($env:APPDATA) { $dirs.Add((Join-Path $env:APPDATA 'npm')) }
+  if ($env:LOCALAPPDATA) { $dirs.Add((Join-Path $env:LOCALAPPDATA 'pnpm')) }
+  try {
+    Get-ChildItem -Path @(
+      "$env:SystemDrive\Users\*\AppData\Roaming\npm\$Name.cmd",
+      "$env:SystemDrive\Users\*\AppData\Local\pnpm\$Name.exe"
+    ) -ErrorAction SilentlyContinue | ForEach-Object { $dirs.Add($_.DirectoryName) }
+  } catch {}
 
-  foreach ($path in $candidates) {
-    if ($path -and (Test-Path -LiteralPath $path)) {
-      $dir = Split-Path -Parent $path
-      if ($env:PATH -notlike "*$dir*") { $env:PATH = "$dir;$env:PATH" }
-      return $path
+  $seen = @{}
+  foreach ($dir in $dirs) {
+    if (-not $dir -or $seen[$dir]) { continue }
+    $seen[$dir] = $true
+    foreach ($file in @("$Name.cmd", "$Name.exe")) {
+      $path = Join-Path $dir $file
+      $exists = $false
+      try { $exists = Test-Path -LiteralPath $path -ErrorAction SilentlyContinue } catch { $exists = $false }
+      if ($exists) {
+        if ($env:PATH -notlike "*$dir*") { $env:PATH = "$dir;$env:PATH" }
+        return $path
+      }
     }
   }
 
-  if ($Name -eq "pnpm") {
-    $corepack = "$env:ProgramFiles\nodejs\corepack.cmd"
-    if (Test-Path -LiteralPath $corepack) {
-      $wrapper = Join-Path $env:TEMP "handoff-pnpm.cmd"
+  if ($Name -eq 'pnpm') {
+    $corepack = $null
+    foreach ($root in @($env:ProgramW6432, 'C:\Program Files')) {
+      $candidate = Join-Path $root 'nodejs\corepack.cmd'
+      if (Test-Path -LiteralPath $candidate -ErrorAction SilentlyContinue) { $corepack = $candidate; break }
+    }
+    if ($corepack) {
+      $wrapper = Join-Path $env:TEMP 'handoff-pnpm.cmd'
       Set-Content -Path $wrapper -Encoding ASCII -Value "@echo off`r`n`"$corepack`" pnpm %*"
       return $wrapper
     }

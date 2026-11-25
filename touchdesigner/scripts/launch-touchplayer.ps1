@@ -1,7 +1,6 @@
-﻿# Start the show in TouchPlayer on one monitor, and the web UI fullscreen on another.
-# Displays are numbered left to right. On this machine:
-#   1 = 1920x1080 at the left (primary): web UI
-#   2 = 1280x1024 to its right: TouchPlayer
+﻿# Start the show in TouchPlayer on the virtual display, and the web UI fullscreen
+# on the physical screen. TouchPlayer moves itself onto the primary monitor when
+# the project opens, so the script keeps placing its window on the virtual display.
 #
 # Test now:
 #   .\touchdesigner\scripts\launch-touchplayer.ps1
@@ -11,8 +10,8 @@
 param(
   [string]$ToePath,
   [string]$PlayerExe = "C:\Program Files\Derivative\TouchDesigner\bin\TouchPlayer.exe",
-  [int]$Display = 2,
-  [int]$BrowserDisplay = 1,
+  [int]$Display = 0,
+  [int]$BrowserDisplay = 0,
   [string]$UiUrl = "http://127.0.0.1:8787/",
   [switch]$InstallStartup
 )
@@ -31,22 +30,74 @@ if (-not (Test-Path -LiteralPath $PlayerExe)) {
   throw "TouchPlayer.exe was not found."
 }
 
-function Get-ScreensLeftToRight {
+if (-not ("HandoffDisplay" -as [type])) {
+  Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class HandoffDisplay {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+  public static extern bool EnumDisplayDevices(string lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+  public struct DISPLAY_DEVICE {
+    public int cb;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string DeviceName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceString;
+    public int StateFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceID;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceKey;
+  }
+}
+"@
+}
+
+function Get-Screens {
   Add-Type -AssemblyName System.Windows.Forms
-  return @([System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X }, { $_.Bounds.Y })
+  $adapters = @{}
+  $i = 0
+  while ($true) {
+    $dev = New-Object HandoffDisplay+DISPLAY_DEVICE
+    $dev.cb = [Runtime.InteropServices.Marshal]::SizeOf($dev)
+    if (-not [HandoffDisplay]::EnumDisplayDevices($null, $i, [ref]$dev, 0)) { break }
+    $labels = @($dev.DeviceString, $dev.DeviceID)
+    $m = 0
+    while ($true) {
+      $mon = New-Object HandoffDisplay+DISPLAY_DEVICE
+      $mon.cb = [Runtime.InteropServices.Marshal]::SizeOf($mon)
+      if (-not [HandoffDisplay]::EnumDisplayDevices($dev.DeviceName, $m, [ref]$mon, 0)) { break }
+      $labels += $mon.DeviceString
+      $labels += $mon.DeviceID
+      $m++
+    }
+    $adapters[$dev.DeviceName] = ($labels -join " ")
+    $i++
+  }
+  $virtualPattern = "virtual|indirect|iddsample|usbmmid|parsec|spacedesk|dummy|indirect display"
+  return @(
+    [System.Windows.Forms.Screen]::AllScreens | ForEach-Object {
+      $adapter = $adapters[$_.DeviceName]
+      [PSCustomObject]@{
+        Screen = $_
+        Bounds = $_.Bounds
+        Primary = $_.Primary
+        Device = $_.DeviceName
+        Adapter = $adapter
+        Virtual = [bool]($adapter -match $virtualPattern)
+      }
+    } | Sort-Object { $_.Bounds.X }, { $_.Bounds.Y }
+  )
 }
 
 function Install-TouchPlayerStartup {
   param([int]$DisplayIndex, [string]$Project, [string]$ScriptPath)
   $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-  $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -Display $DisplayIndex -ToePath `"$Project`""
+  $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -ToePath `"$Project`""
   $action = New-ScheduledTaskAction -Execute $powershell -Argument $arguments
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
   $trigger.Delay = "PT20S"
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
   $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
   Register-ScheduledTask -TaskName "Handoff TouchPlayer" -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-  Write-Host "At the next logon of $env:USERNAME, TouchPlayer opens on display $DisplayIndex and the web UI opens fullscreen on display $BrowserDisplay."
+  Write-Host "At the next logon of $env:USERNAME, TouchPlayer opens on the virtual display and the web UI opens fullscreen on the physical screen."
 }
 
 if ($InstallStartup) {
@@ -101,16 +152,36 @@ function Move-WindowToScreen {
   [void][HandoffWindow]::SetWindowPos($Window, [IntPtr]::Zero, $Bounds.X, $Bounds.Y, $Bounds.Width, $Bounds.Height, 0x0040)
 }
 
-$screens = Get-ScreensLeftToRight
-foreach ($index in @($Display, $BrowserDisplay)) {
-  if ($index -lt 1 -or $index -gt $screens.Count) {
-    throw "Display $index is not available. This machine has $($screens.Count) display(s), numbered left to right."
-  }
+$screens = @(Get-Screens)
+if ($screens.Count -eq 0) { throw "No displays were found." }
+$n = 0
+foreach ($screen in $screens) {
+  $n++
+  Write-Host ("Display {0}: {1} {2}x{3} at {4},{5} virtual={6} {7}" -f $n, $screen.Device, $screen.Bounds.Width, $screen.Bounds.Height, $screen.Bounds.X, $screen.Bounds.Y, $screen.Virtual, $screen.Adapter)
 }
-$bounds = $screens[$Display - 1].Bounds
-$browserBounds = $screens[$BrowserDisplay - 1].Bounds
-Write-Host ("TouchPlayer display {0}: {1}x{2} at {3},{4}" -f $Display, $bounds.Width, $bounds.Height, $bounds.X, $bounds.Y)
-Write-Host ("Web UI display {0}: {1}x{2} at {3},{4}" -f $BrowserDisplay, $browserBounds.Width, $browserBounds.Height, $browserBounds.X, $browserBounds.Y)
+
+$playerScreen = $null
+if ($Display -ge 1) {
+  if ($Display -gt $screens.Count) { throw "Display $Display does not exist." }
+  $playerScreen = $screens[$Display - 1]
+} else {
+  $playerScreen = $screens | Where-Object { $_.Virtual } | Select-Object -First 1
+  if (-not $playerScreen) { $playerScreen = $screens | Where-Object { -not $_.Primary } | Select-Object -First 1 }
+  if (-not $playerScreen) { $playerScreen = $screens[0] }
+}
+$browserScreen = $null
+if ($BrowserDisplay -ge 1) {
+  if ($BrowserDisplay -gt $screens.Count) { throw "Display $BrowserDisplay does not exist." }
+  $browserScreen = $screens[$BrowserDisplay - 1]
+} else {
+  $browserScreen = $screens | Where-Object { -not $_.Virtual -and $_.Primary } | Select-Object -First 1
+  if (-not $browserScreen) { $browserScreen = $screens | Where-Object { -not $_.Virtual } | Select-Object -First 1 }
+  if (-not $browserScreen) { $browserScreen = $screens[0] }
+}
+$bounds = $playerScreen.Bounds
+$browserBounds = $browserScreen.Bounds
+Write-Host ("TouchPlayer target: {0} {1}x{2} at {3},{4}" -f $playerScreen.Device, $bounds.Width, $bounds.Height, $bounds.X, $bounds.Y)
+Write-Host ("Web UI target: {0} {1}x{2} at {3},{4}" -f $browserScreen.Device, $browserBounds.Width, $browserBounds.Height, $browserBounds.X, $browserBounds.Y)
 Write-Host "Starting $PlayerExe"
 # TouchPlayer is already perform-only and rejects -perform. Full TouchDesigner needs it.
 $launchArgs = @($ToePath)
@@ -123,16 +194,37 @@ $hwnd = [IntPtr]::Zero
 foreach ($try in 1..40) {
   $proc.Refresh()
   if ($proc.HasExited) { throw "TouchPlayer exited before its window opened." }
-  $hwnd = Get-LargestWindow -ProcessId $proc.Id
+  $hwnd = Get-LargestWindow -ProcessId @($proc.Id)
   if ($hwnd -ne [IntPtr]::Zero) { break }
   Start-Sleep -Milliseconds 500
 }
 if ($hwnd -eq [IntPtr]::Zero) {
-  throw "TouchPlayer started, but no window appeared to move onto display $Display."
+  throw "TouchPlayer started, but no window appeared to move onto the virtual display."
 }
 
-Move-WindowToScreen -Window $hwnd -Bounds $bounds
-Write-Host "TouchPlayer is on display $Display."
+function Pin-PlayerWindow {
+  param($Process, $Bounds, [int]$Seconds)
+  $deadline = (Get-Date).AddSeconds($Seconds)
+  do {
+    $Process.Refresh()
+    if ($Process.HasExited) { break }
+    $window = Get-LargestWindow -ProcessId @($Process.Id)
+    if ($window -ne [IntPtr]::Zero) {
+      $rect = New-Object HandoffWindow+RECT
+      [void][HandoffWindow]::GetWindowRect($window, [ref]$rect)
+      $width = $rect.Right - $rect.Left
+      $height = $rect.Bottom - $rect.Top
+      $onTarget = ($rect.Left -eq $Bounds.X -and $rect.Top -eq $Bounds.Y -and $width -eq $Bounds.Width -and $height -eq $Bounds.Height)
+      if ($width -ge 640 -and $height -ge 480 -and -not $onTarget) {
+        Move-WindowToScreen -Window $window -Bounds $Bounds
+      }
+    }
+    Start-Sleep -Milliseconds 500
+  } while ((Get-Date) -lt $deadline)
+}
+
+Pin-PlayerWindow -Process $proc -Bounds $bounds -Seconds 8
+Write-Host "TouchPlayer is being held on $($playerScreen.Device)."
 
 $browserCandidates = @(
   "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
@@ -174,4 +266,8 @@ if ($browserWindow -eq [IntPtr]::Zero) {
   throw "The browser started, but no window appeared to move onto display $BrowserDisplay."
 }
 Move-WindowToScreen -Window $browserWindow -Bounds $browserBounds
-Write-Host "Web UI is fullscreen on display $BrowserDisplay."
+Write-Host "Web UI is fullscreen on $($browserScreen.Device)."
+# The project applies its own monitor after the file loads, which puts TouchPlayer
+# back on the primary screen. Keep correcting that for a while.
+Pin-PlayerWindow -Process $proc -Bounds $bounds -Seconds 30
+Write-Host "TouchPlayer held on $($playerScreen.Device)."

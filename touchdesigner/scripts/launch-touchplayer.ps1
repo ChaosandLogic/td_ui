@@ -19,7 +19,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if (-not $ToePath) {
-  $ToePath = Join-Path $PSScriptRoot "..\accenture-Glen.toe"
+  $ToePath = "C:\Users\Accenture_LED\Documents\TD_UI\td_ui\touchdesigner\accenture-Glen.toe"
 }
 $ToePath = (Resolve-Path -LiteralPath $ToePath).Path
 

@@ -1,6 +1,7 @@
-﻿# Start the show in TouchPlayer on the virtual display, and the web UI fullscreen
-# on the physical screen. TouchPlayer moves itself onto the primary monitor when
-# the project opens, so the script keeps placing its window on the virtual display.
+﻿# Start the show in TouchPlayer on the virtual display, and the web UI on the
+# physical screen. $UiFullscreen defaults to on. Set it to $false for a normal
+# window. TouchPlayer moves itself onto the primary monitor when the project
+# opens, so the script keeps placing its window on the virtual display.
 #
 # Test now:
 #   .\touchdesigner\scripts\launch-touchplayer.ps1
@@ -13,6 +14,7 @@ param(
   [int]$Display = 0,
   [int]$BrowserDisplay = 0,
   [string]$UiUrl = "http://127.0.0.1:8787/",
+  [bool]$UiFullscreen = $true,
   [switch]$InstallStartup
 )
 
@@ -71,37 +73,57 @@ function Get-Screens {
     $adapters[$dev.DeviceName] = ($labels -join " ")
     $i++
   }
+  $friendlyByCode = @{}
+  Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_.InstanceName -match 'DISPLAY\\([^\\]+)\\') {
+      $friendly = -join ($_.UserFriendlyName | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ })
+      if ($friendly) { $friendlyByCode[$Matches[1].ToUpper()] = $friendly }
+    }
+  }
+  Get-PnpDevice -Class Monitor -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_.InstanceId -match 'DISPLAY\\([^\\]+)\\' -and $_.FriendlyName) {
+      $friendlyByCode[$Matches[1].ToUpper()] = $_.FriendlyName
+    }
+  }
   $virtualPattern = "vdd|mtt|virtual|indirect|iddsample|usbmmid|parsec|spacedesk|dummy"
   return @(
     [System.Windows.Forms.Screen]::AllScreens | ForEach-Object {
-      $adapter = $adapters[$_.DeviceName]
+      $adapter = [string]$adapters[$_.DeviceName]
+      $friendly = ""
+      if ($adapter -match 'MONITOR\\([^\\]+)\\') {
+        $friendly = [string]$friendlyByCode[$Matches[1].ToUpper()]
+      }
+      $label = "$adapter $friendly"
       [PSCustomObject]@{
         Screen = $_
         Bounds = $_.Bounds
         Primary = $_.Primary
         Device = $_.DeviceName
         Adapter = $adapter
-        Virtual = [bool]($adapter -match $virtualPattern)
+        Friendly = $friendly
+        Virtual = [bool]($label -match $virtualPattern)
       }
     } | Sort-Object { $_.Bounds.X }, { $_.Bounds.Y }
   )
 }
 
 function Install-TouchPlayerStartup {
-  param([int]$DisplayIndex, [string]$Project, [string]$ScriptPath)
+  param([int]$DisplayIndex, [string]$Project, [string]$ScriptPath, [bool]$Fullscreen)
   $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-  $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -ToePath `"$Project`""
+  $fullscreenValue = if ($Fullscreen) { '$true' } else { '$false' }
+  $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -ToePath `"$Project`" -UiFullscreen:$fullscreenValue"
   $action = New-ScheduledTaskAction -Execute $powershell -Argument $arguments
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
   $trigger.Delay = "PT20S"
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
   $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
   Register-ScheduledTask -TaskName "Handoff TouchPlayer" -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-  Write-Host "At the next logon of $env:USERNAME, TouchPlayer opens on the virtual display and the web UI opens fullscreen on the physical screen."
+  $uiMode = if ($Fullscreen) { "fullscreen" } else { "a window" }
+  Write-Host "At the next logon of $env:USERNAME, TouchPlayer opens on the virtual display and the web UI opens $uiMode on the physical screen."
 }
 
 if ($InstallStartup) {
-  Install-TouchPlayerStartup -DisplayIndex $Display -Project $ToePath -ScriptPath $PSCommandPath
+  Install-TouchPlayerStartup -DisplayIndex $Display -Project $ToePath -ScriptPath $PSCommandPath -Fullscreen $UiFullscreen
   return
 }
 
@@ -117,6 +139,8 @@ public static class HandoffWindow {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll", EntryPoint="GetWindowLong")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("user32.dll", EntryPoint="SetWindowLong")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
   [StructLayout(LayoutKind.Sequential)]
   public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 }
@@ -148,8 +172,32 @@ function Get-LargestWindow {
 
 function Move-WindowToScreen {
   param([IntPtr]$Window, $Bounds)
+  $style = [HandoffWindow]::GetWindowLong($Window, -16)
+  $maximized = 0x01000000
+  if (($style -band $maximized) -ne 0) {
+    [void][HandoffWindow]::SetWindowLong($Window, -16, ($style -band (-bnot $maximized)))
+  }
   [void][HandoffWindow]::ShowWindow($Window, 9)
   [void][HandoffWindow]::SetWindowPos($Window, [IntPtr]::Zero, $Bounds.X, $Bounds.Y, $Bounds.Width, $Bounds.Height, 0x0040)
+}
+
+function Get-PlayerProcessIds {
+  param([int]$RootId)
+  $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'Touch(Player|Designer)\.exe' })
+  $ids = @($RootId)
+  $changed = $true
+  while ($changed) {
+    $changed = $false
+    foreach ($procInfo in $all) {
+      $procId = [int]$procInfo.ProcessId
+      $parentId = [int]$procInfo.ParentProcessId
+      if (($ids -contains $parentId) -and ($ids -notcontains $procId)) {
+        $ids += $procId
+        $changed = $true
+      }
+    }
+  }
+  return $ids
 }
 
 $screens = @(Get-Screens)
@@ -157,18 +205,16 @@ if ($screens.Count -eq 0) { throw "No displays were found." }
 $n = 0
 foreach ($screen in $screens) {
   $n++
-  Write-Host ("Display {0}: {1} {2}x{3} at {4},{5} virtual={6} {7}" -f $n, $screen.Device, $screen.Bounds.Width, $screen.Bounds.Height, $screen.Bounds.X, $screen.Bounds.Y, $screen.Virtual, $screen.Adapter)
+  Write-Host ("Display {0}: {1} {2}x{3} at {4},{5} virtual={6} name='{7}'" -f $n, $screen.Device, $screen.Bounds.Width, $screen.Bounds.Height, $screen.Bounds.X, $screen.Bounds.Y, $screen.Virtual, $screen.Friendly)
 }
 
-$playerScreen = $null
-if ($Display -ge 1) {
+$playerScreen = $screens | Where-Object { $_.Virtual } | Select-Object -First 1
+if (-not $playerScreen -and $Display -ge 1) {
   if ($Display -gt $screens.Count) { throw "Display $Display does not exist." }
   $playerScreen = $screens[$Display - 1]
-} else {
-  $playerScreen = $screens | Where-Object { $_.Virtual } | Select-Object -First 1
-  if (-not $playerScreen) { $playerScreen = $screens | Where-Object { -not $_.Primary } | Select-Object -First 1 }
-  if (-not $playerScreen) { $playerScreen = $screens[0] }
 }
+if (-not $playerScreen) { $playerScreen = $screens | Where-Object { -not $_.Primary } | Select-Object -First 1 }
+if (-not $playerScreen) { $playerScreen = $screens[0] }
 $browserScreen = $null
 if ($BrowserDisplay -ge 1) {
   if ($BrowserDisplay -gt $screens.Count) { throw "Display $BrowserDisplay does not exist." }
@@ -191,11 +237,12 @@ if ((Split-Path -Leaf $PlayerExe) -eq "TouchDesigner.exe") {
 $proc = Start-Process -FilePath $PlayerExe -ArgumentList $launchArgs -PassThru
 
 $hwnd = [IntPtr]::Zero
-foreach ($try in 1..40) {
-  $proc.Refresh()
-  if ($proc.HasExited) { throw "TouchPlayer exited before its window opened." }
-  $hwnd = Get-LargestWindow -ProcessId @($proc.Id)
+foreach ($try in 1..60) {
+  $ids = @(Get-PlayerProcessIds -RootId $proc.Id)
+  $hwnd = Get-LargestWindow -ProcessId $ids
   if ($hwnd -ne [IntPtr]::Zero) { break }
+  $alive = @($ids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+  if ($alive.Count -eq 0) { throw "TouchPlayer exited before its window opened." }
   Start-Sleep -Milliseconds 500
 }
 if ($hwnd -eq [IntPtr]::Zero) {
@@ -206,20 +253,21 @@ function Pin-PlayerWindow {
   param($Process, $Bounds, [int]$Seconds)
   $deadline = (Get-Date).AddSeconds($Seconds)
   do {
-    $Process.Refresh()
-    if ($Process.HasExited) { break }
-    $window = Get-LargestWindow -ProcessId @($Process.Id)
+    $ids = @(Get-PlayerProcessIds -RootId $Process.Id)
+    $window = Get-LargestWindow -ProcessId $ids
     if ($window -ne [IntPtr]::Zero) {
       $rect = New-Object HandoffWindow+RECT
       [void][HandoffWindow]::GetWindowRect($window, [ref]$rect)
       $width = $rect.Right - $rect.Left
       $height = $rect.Bottom - $rect.Top
-      $onTarget = ($rect.Left -eq $Bounds.X -and $rect.Top -eq $Bounds.Y -and $width -eq $Bounds.Width -and $height -eq $Bounds.Height)
+      $centerX = $rect.Left + ($width / 2)
+      $centerY = $rect.Top + ($height / 2)
+      $onTarget = ($centerX -ge $Bounds.X -and $centerX -lt ($Bounds.X + $Bounds.Width) -and $centerY -ge $Bounds.Y -and $centerY -lt ($Bounds.Y + $Bounds.Height))
       if ($width -ge 640 -and $height -ge 480 -and -not $onTarget) {
         Move-WindowToScreen -Window $window -Bounds $Bounds
       }
     }
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 400
   } while ((Get-Date) -lt $deadline)
 }
 
@@ -238,16 +286,25 @@ if (-not $browserExe) { throw "Microsoft Edge or Google Chrome was not found." }
 $kioskProfile = Join-Path $env:LOCALAPPDATA "HandoffKiosk"
 New-Item -ItemType Directory -Force -Path $kioskProfile | Out-Null
 Write-Host "Starting $browserExe $UiUrl"
-Start-Process -FilePath $browserExe -ArgumentList @(
+$browserArgs = @(
   "--user-data-dir=$kioskProfile",
   "--no-first-run",
   "--no-default-browser-check",
-  "--disable-session-crashed-bubble",
-  "--kiosk",
+  "--disable-session-crashed-bubble"
+)
+if ($UiFullscreen) { $browserArgs += "--kiosk" }
+$browserArgs += @(
   $UiUrl,
-  "--window-position=$($browserBounds.X),$($browserBounds.Y)",
-  "--window-size=$($browserBounds.Width),$($browserBounds.Height)"
-) | Out-Null
+  "--window-position=$($browserBounds.X),$($browserBounds.Y)"
+)
+if ($UiFullscreen) {
+  $browserArgs += "--window-size=$($browserBounds.Width),$($browserBounds.Height)"
+} else {
+  $windowWidth = [Math]::Min(1280, [int]$browserBounds.Width)
+  $windowHeight = [Math]::Min(800, [int]$browserBounds.Height)
+  $browserArgs += "--window-size=$windowWidth,$windowHeight"
+}
+Start-Process -FilePath $browserExe -ArgumentList $browserArgs | Out-Null
 
 $browserWindow = [IntPtr]::Zero
 foreach ($try in 1..40) {
@@ -263,11 +320,15 @@ foreach ($try in 1..40) {
   Start-Sleep -Milliseconds 500
 }
 if ($browserWindow -eq [IntPtr]::Zero) {
-  throw "The browser started, but no window appeared to move onto display $BrowserDisplay."
+  throw "The browser started, but no window appeared on $($browserScreen.Device)."
 }
-Move-WindowToScreen -Window $browserWindow -Bounds $browserBounds
-Write-Host "Web UI is fullscreen on $($browserScreen.Device)."
+if ($UiFullscreen) {
+  Move-WindowToScreen -Window $browserWindow -Bounds $browserBounds
+  Write-Host "Web UI is fullscreen on $($browserScreen.Device)."
+} else {
+  Write-Host "Web UI is open on $($browserScreen.Device)."
+}
 # The project applies its own monitor after the file loads, which puts TouchPlayer
 # back on the primary screen. Keep correcting that for a while.
-Pin-PlayerWindow -Process $proc -Bounds $bounds -Seconds 30
-Write-Host "TouchPlayer held on $($playerScreen.Device)."
+Pin-PlayerWindow -Process $proc -Bounds $bounds -Seconds 45
+Write-Host "TouchPlayer held on $($playerScreen.Device) ($($playerScreen.Friendly))."

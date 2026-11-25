@@ -1,18 +1,19 @@
-# Start the show in TouchPlayer on one monitor, and optionally register it for logon.
+﻿# Start the show in TouchPlayer on one monitor, and the web UI fullscreen on another.
 # Displays are numbered left to right. On this machine:
-#   1 = 1920x1080 at the left (primary)
-#   2 = 1280x1024 to its right
-# Change -Display to pick the other screen.
+#   1 = 1920x1080 at the left (primary): web UI
+#   2 = 1280x1024 to its right: TouchPlayer
 #
 # Test now:
-#   .\touchdesigner\scripts\launch-touchplayer.ps1 -Display 2
+#   .\touchdesigner\scripts\launch-touchplayer.ps1
 # Run at the next logon:
-#   .\touchdesigner\scripts\launch-touchplayer.ps1 -InstallStartup -Display 2
+#   .\touchdesigner\scripts\launch-touchplayer.ps1 -InstallStartup
 
 param(
   [string]$ToePath,
   [string]$PlayerExe = "C:\Program Files\Derivative\TouchDesigner\bin\TouchPlayer.exe",
   [int]$Display = 2,
+  [int]$BrowserDisplay = 1,
+  [string]$UiUrl = "http://127.0.0.1:8787/",
   [switch]$InstallStartup
 )
 
@@ -45,7 +46,7 @@ function Install-TouchPlayerStartup {
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
   $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
   Register-ScheduledTask -TaskName "Handoff TouchPlayer" -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-  Write-Host "TouchPlayer will open on display $DisplayIndex at the next logon of $env:USERNAME."
+  Write-Host "At the next logon of $env:USERNAME, TouchPlayer opens on display $DisplayIndex and the web UI opens fullscreen on display $BrowserDisplay."
 }
 
 if ($InstallStartup) {
@@ -72,14 +73,14 @@ public static class HandoffWindow {
 }
 
 function Get-LargestWindow {
-  param([int]$ProcessId)
+  param([int[]]$ProcessId)
   $script:best = [IntPtr]::Zero
   $script:bestArea = 0
   $callback = [HandoffWindow+EnumProc]{
     param($hWnd, $lParam)
     $windowPid = [uint32]0
     [void][HandoffWindow]::GetWindowThreadProcessId($hWnd, [ref]$windowPid)
-    if ($windowPid -ne $ProcessId) { return $true }
+    if ($ProcessId -notcontains [int]$windowPid) { return $true }
     if (-not [HandoffWindow]::IsWindowVisible($hWnd)) { return $true }
     $rect = New-Object HandoffWindow+RECT
     [void][HandoffWindow]::GetWindowRect($hWnd, [ref]$rect)
@@ -94,13 +95,22 @@ function Get-LargestWindow {
   return $script:best
 }
 
-$screens = Get-ScreensLeftToRight
-if ($Display -lt 1 -or $Display -gt $screens.Count) {
-  throw "Display $Display is not available. This machine has $($screens.Count) display(s), numbered left to right."
+function Move-WindowToScreen {
+  param([IntPtr]$Window, $Bounds)
+  [void][HandoffWindow]::ShowWindow($Window, 9)
+  [void][HandoffWindow]::SetWindowPos($Window, [IntPtr]::Zero, $Bounds.X, $Bounds.Y, $Bounds.Width, $Bounds.Height, 0x0040)
 }
-$screen = $screens[$Display - 1]
-$bounds = $screen.Bounds
-Write-Host ("Display {0}: {1}x{2} at {3},{4}" -f $Display, $bounds.Width, $bounds.Height, $bounds.X, $bounds.Y)
+
+$screens = Get-ScreensLeftToRight
+foreach ($index in @($Display, $BrowserDisplay)) {
+  if ($index -lt 1 -or $index -gt $screens.Count) {
+    throw "Display $index is not available. This machine has $($screens.Count) display(s), numbered left to right."
+  }
+}
+$bounds = $screens[$Display - 1].Bounds
+$browserBounds = $screens[$BrowserDisplay - 1].Bounds
+Write-Host ("TouchPlayer display {0}: {1}x{2} at {3},{4}" -f $Display, $bounds.Width, $bounds.Height, $bounds.X, $bounds.Y)
+Write-Host ("Web UI display {0}: {1}x{2} at {3},{4}" -f $BrowserDisplay, $browserBounds.Width, $browserBounds.Height, $browserBounds.X, $browserBounds.Y)
 Write-Host "Starting $PlayerExe"
 # TouchPlayer is already perform-only and rejects -perform. Full TouchDesigner needs it.
 $launchArgs = @($ToePath)
@@ -121,6 +131,47 @@ if ($hwnd -eq [IntPtr]::Zero) {
   throw "TouchPlayer started, but no window appeared to move onto display $Display."
 }
 
-[void][HandoffWindow]::ShowWindow($hwnd, 9)
-[void][HandoffWindow]::SetWindowPos($hwnd, [IntPtr]::Zero, $bounds.X, $bounds.Y, $bounds.Width, $bounds.Height, 0x0040)
+Move-WindowToScreen -Window $hwnd -Bounds $bounds
 Write-Host "TouchPlayer is on display $Display."
+
+$browserCandidates = @(
+  "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+  "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
+  "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+  "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
+)
+$browserExe = $browserCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $browserExe) { throw "Microsoft Edge or Google Chrome was not found." }
+
+$kioskProfile = Join-Path $env:LOCALAPPDATA "HandoffKiosk"
+New-Item -ItemType Directory -Force -Path $kioskProfile | Out-Null
+Write-Host "Starting $browserExe $UiUrl"
+Start-Process -FilePath $browserExe -ArgumentList @(
+  "--user-data-dir=$kioskProfile",
+  "--no-first-run",
+  "--no-default-browser-check",
+  "--disable-session-crashed-bubble",
+  "--kiosk",
+  $UiUrl,
+  "--window-position=$($browserBounds.X),$($browserBounds.Y)",
+  "--window-size=$($browserBounds.Width),$($browserBounds.Height)"
+) | Out-Null
+
+$browserWindow = [IntPtr]::Zero
+foreach ($try in 1..40) {
+  $browserIds = @(
+    Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe' OR Name = 'chrome.exe'" |
+      Where-Object { $_.CommandLine -like "*HandoffKiosk*" } |
+      ForEach-Object { [int]$_.ProcessId }
+  )
+  if ($browserIds.Count -gt 0) {
+    $browserWindow = Get-LargestWindow -ProcessId $browserIds
+    if ($browserWindow -ne [IntPtr]::Zero) { break }
+  }
+  Start-Sleep -Milliseconds 500
+}
+if ($browserWindow -eq [IntPtr]::Zero) {
+  throw "The browser started, but no window appeared to move onto display $BrowserDisplay."
+}
+Move-WindowToScreen -Window $browserWindow -Bounds $browserBounds
+Write-Host "Web UI is fullscreen on display $BrowserDisplay."

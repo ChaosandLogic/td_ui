@@ -11,7 +11,13 @@ import {
   Title,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconDeviceFloppy, IconDots, IconPencil, IconTrash } from "@tabler/icons-react";
+import {
+  IconDeviceFloppy,
+  IconDots,
+  IconPencil,
+  IconRefresh,
+  IconTrash,
+} from "@tabler/icons-react";
 import { api, type PublicPreset } from "../api";
 
 const showError = (fallback: string) => (err: unknown) =>
@@ -29,6 +35,8 @@ export function UserScenesPanel() {
 
   const { data } = useQuery({ queryKey: ["scenes"], queryFn: api.scenes });
   const scenes = (data?.presets ?? []).filter(isUserScene);
+  /** The scene just picked, if the user saved it themselves and so may overwrite it. */
+  const activeOwn = scenes.find((s) => s.id === lastScene && s.createdBy === "user") ?? null;
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["scenes"] });
     void qc.invalidateQueries({ queryKey: ["presets"] });
@@ -55,6 +63,15 @@ export function UserScenesPanel() {
     mutationFn: ({ id, name }: { id: string; name: string }) => api.updatePreset(id, { name }),
     onSuccess: invalidate,
     onError: showError("Could not rename scene"),
+  });
+
+  const overwrite = useMutation({
+    mutationFn: (id: string) => api.updatePreset(id, { fromCurrent: true }),
+    onSuccess: (p) => {
+      invalidate();
+      notifications.show({ color: "teal", message: `Updated “${p.name}”` });
+    },
+    onError: showError("Could not update scene"),
   });
 
   const remove = useMutation({
@@ -101,6 +118,16 @@ export function UserScenesPanel() {
                       Rename
                     </Menu.Item>
                     <Menu.Item
+                      leftSection={<IconRefresh size={14} />}
+                      onClick={() => {
+                        if (confirm(`Replace “${s.name}” with what's showing now?`)) {
+                          overwrite.mutate(s.id);
+                        }
+                      }}
+                    >
+                      Update with current
+                    </Menu.Item>
+                    <Menu.Item
                       color="red"
                       leftSection={<IconTrash size={14} />}
                       onClick={() => {
@@ -119,6 +146,18 @@ export function UserScenesPanel() {
         <Text size="sm" c="dimmed">
           No scenes yet.
         </Text>
+      )}
+      {activeOwn && (
+        <Button
+          mt="md"
+          fullWidth
+          variant="light"
+          leftSection={<IconRefresh size={16} />}
+          loading={overwrite.isPending}
+          onClick={() => overwrite.mutate(activeOwn.id)}
+        >
+          Update “{activeOwn.name}” with what's showing now
+        </Button>
       )}
       <Group mt="md" align="flex-end" wrap="nowrap">
         <TextInput

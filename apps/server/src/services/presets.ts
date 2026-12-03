@@ -133,15 +133,33 @@ export class PresetService {
   update(id: string, input: UpdatePreset): Preset | undefined {
     const existing = this.get(id);
     if (!existing) return undefined;
+    // Re-capture the live look first; explicit fields in the same request still win.
+    const liveParams = input.fromCurrent ? this.registry.getLookParams() : [];
+    if (input.fromCurrent && (!this.registry.health.tdConnected || liveParams.length === 0)) {
+      // Without TouchDesigner the registry only holds the demo schema: capturing it would wipe the preset.
+      throw Object.assign(new Error("TouchDesigner isn't connected, so there is no current look to save"), {
+        statusCode: 409,
+      });
+    }
+    const live = input.fromCurrent ? this.colourRamps?.getCurrent() : null;
+    const base: Preset = input.fromCurrent
+      ? {
+          ...existing,
+          activeSource: this.registry.activeSource ?? null,
+          params: liveParams,
+          rampKeys: live?.keys ?? null,
+          rampOperand: live?.operand ?? null,
+        }
+      : existing;
     const updated: Preset = {
-      ...existing,
+      ...base,
       name: input.name ?? existing.name,
       activeSource:
-        input.activeSource !== undefined ? input.activeSource : existing.activeSource,
-      params: withoutGlobalParams(input.params ?? existing.params),
-      rampKeys: input.rampKeys !== undefined ? input.rampKeys : existing.rampKeys,
+        input.activeSource !== undefined ? input.activeSource : base.activeSource,
+      params: withoutGlobalParams(input.params ?? base.params),
+      rampKeys: input.rampKeys !== undefined ? input.rampKeys : base.rampKeys,
       rampOperand:
-        input.rampOperand !== undefined ? input.rampOperand : existing.rampOperand,
+        input.rampOperand !== undefined ? input.rampOperand : base.rampOperand,
       public: input.public ?? existing.public,
       updatedAt: new Date().toISOString(),
     };

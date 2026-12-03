@@ -49,5 +49,7 @@ export const UpdatePresetSchema = z.object({
   rampKeys: ColourRampKeysSchema.nullable().optional(),
   rampOperand: ColourRampOperandSchema.nullable().optional(),
   public: z.boolean().optional(),
+  /** Overwrite the preset with the live look (params, source, colour ramp). */
+  fromCurrent: z.boolean().optional(),
 });
 export type UpdatePreset = z.infer<typeof UpdatePresetSchema>;

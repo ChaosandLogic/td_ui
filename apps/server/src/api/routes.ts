@@ -176,7 +176,8 @@ export function registerRoutes(
     if (req.role !== "admin") {
       const existing = presets.get(id);
       if (!existing || !userOwns(existing)) return reply.code(404).send({ error: "not found" });
-      const p = presets.update(id, { name: body.name });
+      // End users may rename their own scenes or re-save them from what's showing now.
+      const p = presets.update(id, { name: body.name, fromCurrent: body.fromCurrent });
       return p ? publicPresetView(p) : reply.code(404).send({ error: "not found" });
     }
     const p = presets.update(id, body);

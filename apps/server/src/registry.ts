@@ -1,4 +1,5 @@
 import {
+  isGlobalParam,
   isLookPage,
   type ConnectionHealth,
   type ParamDef,
@@ -66,7 +67,7 @@ export class Registry extends EventEmitter {
     const out: Array<{ pluginId: string; name: string; value: ParamValue }> = [];
     for (const plugin of this.plugins.values()) {
       for (const p of plugin.params) {
-        if (isLookPage(p.page)) {
+        if (isLookPage(p.page) && !isGlobalParam(p.name)) {
           out.push({ pluginId: plugin.id, name: p.name, value: p.value });
         }
       }

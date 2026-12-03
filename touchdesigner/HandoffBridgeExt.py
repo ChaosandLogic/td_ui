@@ -17,6 +17,10 @@ Expected network (siblings or children of the bridge):
   - colourRamp/  Base COMP — keys table + ramp composited over the effect.
                  Ramp page (Mode, Speed) is written by the server's ramp state;
                  Look/Config/Status pages populate the web UI's Colour ramp panel.
+                 User pars Animationcrossfade / Colourcrossfade are global
+                 transition times in seconds (0 = hard cut). They are not part
+                 of a preset. Colour changes crossfade; the source switch uses
+                 Animationcrossfade.
 
 Custom parameters on the bridge COMP (create manually or via setup()):
   Serverhost (Str)   default 127.0.0.1
@@ -80,6 +84,9 @@ class HandoffBridgeExt:
         # Which preview to encode: 0=animation, 1=visualisation, -1=none
         self._preview_stream = 0
         self._xfading = False
+        self._colour_xfading = False
+        self._colour_fade_t0 = 0.0
+        self._transitions_ready = False
 
     # ------------------------------------------------------------------ setup
     def setup(self):
@@ -781,14 +788,38 @@ class HandoffBridgeExt:
         except Exception:
             return None
 
-    def _configure_xfade_trigger(self, trig):
-        """Attack length = Crossfadeseconds; hold at 1 until we resetpulse."""
-        secs = float(self._par("Crossfadeseconds", 1) or 1)
-        if secs < 0.05:
-            secs = 0.05
+    def _crossfade_seconds(self):
+        """Source dissolve length. 0 snaps. Look par wins over the bridge fallback."""
+        colour = self._colour_comp()
+        if colour is not None and hasattr(colour.par, "Animationcrossfade"):
+            try:
+                return max(0.0, float(colour.par.Animationcrossfade.eval()))
+            except Exception:
+                pass
         try:
-            if hasattr(trig.par, "attack"):
-                trig.par.attack = secs
+            return max(0.0, float(self._par("Crossfadeseconds", 1) or 0))
+        except Exception:
+            return 1.0
+
+    def _bind_animation_attack(self, trig):
+        """Drive trigger_xfade attack from the Animation crossfade parameter."""
+        colour = self._colour_comp()
+        if colour is None or not hasattr(colour.par, "Animationcrossfade"):
+            secs = float(self._par("Crossfadeseconds", 1) or 1)
+            trig.par.attack = secs if secs >= 0.05 else 0.05
+            return
+        try:
+            rel = trig.relativePath(colour)
+            expr = "op('%s').par.Animationcrossfade" % rel
+            if trig.par.attack.mode != ParMode.EXPRESSION or trig.par.attack.expr != expr:
+                trig.par.attack.expr = expr
+        except Exception as e:
+            print("[HandoffBridge] bind animation crossfade failed:", e)
+
+    def _configure_xfade_trigger(self, trig):
+        """Hold at 1 until we resetpulse. Attack length is Animationcrossfade."""
+        try:
+            self._bind_animation_attack(trig)
             if hasattr(trig.par, "attackunit"):
                 trig.par.attackunit = "seconds"
             if hasattr(trig.par, "ashape"):
@@ -901,6 +932,22 @@ class HandoffBridgeExt:
                 {"type": "activeSource", "source": plugin_id, "ts": time.time()}
             )
 
+        # Zero length is a cut: both buses show the new source, cross stays at 0.
+        if self._crossfade_seconds() <= 0:
+            try:
+                if switch_b is not None:
+                    switch_b.par.index = index
+                if switch_a is not None:
+                    switch_a.par.index = index
+                trig = self._xfade_trigger()
+                if trig is not None and hasattr(trig.par, "resetpulse"):
+                    trig.par.resetpulse.pulse()
+            except Exception as e:
+                print("[HandoffBridge] snap source failed:", e)
+            self._xfading = False
+            _notify()
+            return
+
         # Idle and already showing this source.
         if current_a == index and not self._xfading:
             if switch_b is not None and current_b != index:
@@ -968,48 +1015,289 @@ class HandoffBridgeExt:
         self._connected = False
         self._schema_sent = False
 
+    def _colour_fade_seconds(self, colour):
+        """Colour dissolve length. 0 snaps the ramp to the new keys."""
+        if colour is None or not hasattr(colour.par, "Colourcrossfade"):
+            return 0.0
+        try:
+            return max(0.0, float(colour.par.Colourcrossfade.eval()))
+        except Exception:
+            return 0.0
+
+    def _ensure_colour_pars(self, colour):
+        page = None
+        for existing in colour.customPages:
+            if existing.name == "Look":
+                page = existing
+                break
+        if page is None:
+            page = colour.appendCustomPage("Look")
+        specs = (
+            ("Animationcrossfade", "Animation crossfade (s)", 2.0),
+            ("Colourcrossfade", "Colour crossfade (s)", 2.0),
+        )
+        for name, label, default in specs:
+            if hasattr(colour.par, name):
+                continue
+            par = page.appendFloat(name, label=label)[0]
+            par.default = default
+            par.val = default
+            par.min = 0
+            par.max = 10
+            par.clampMin = True
+            par.clampMax = True
+            par.normMin = 0
+            par.normMax = 10
+
+    def _connect_input(self, src, dst, index):
+        try:
+            current = dst.inputs[index] if dst.inputs and index < len(dst.inputs) else None
+        except Exception:
+            current = None
+        if current == src:
+            return
+        dst.inputConnectors[index].connect(src)
+
+    def _set_colour_mix(self, colour, mix):
+        """0 shows the live ramp, 1 shows the cached previous look."""
+        const = colour.op("const_colour_fade")
+        if const is None:
+            return
+        try:
+            const.par.const0name = "mix"
+            const.par.const0value = max(0.0, min(1.0, float(mix)))
+        except Exception as e:
+            print("[HandoffBridge] colour mix failed:", e)
+
+    def _ensure_colour_crossfade(self, colour):
+        """
+        cross_colour input 0 = live ramp (shown at rest).
+        input 1 = cache of the previous look.
+        const_colour_fade['mix'] eases 1→0 over Colourcrossfade seconds.
+        At rest mix is 0, so the live ramp keeps scrolling.
+        """
+        sw = colour.op("switch_mode")
+        out = colour.op("out1")
+        if sw is None or out is None:
+            print("[HandoffBridge] colourRamp switch_mode/out1 missing")
+            return
+
+        for name in ("cache_probe", "fb_probe", "trigger_probe", "null_probe", "trigger_colour"):
+            probe = colour.op(name)
+            if probe is not None:
+                probe.destroy()
+
+        cache = colour.op("cache_colour") or colour.create(cacheTOP, "cache_colour")
+        cross = colour.op("cross_colour") or colour.create(crossTOP, "cross_colour")
+        const = colour.op("const_colour_fade") or colour.create(constantCHOP, "const_colour_fade")
+
+        cross.nodeX = sw.nodeX + 200
+        cross.nodeY = sw.nodeY
+        cache.nodeX = cross.nodeX
+        cache.nodeY = sw.nodeY - 160
+        const.nodeX = sw.nodeX
+        const.nodeY = sw.nodeY - 160
+        if out.nodeX < cross.nodeX + 160:
+            out.nodeX = cross.nodeX + 200
+            out.nodeY = sw.nodeY
+
+        cache.viewer = True
+        cross.viewer = True
+        cache.par.cachesize = 1
+        cache.par.active = False
+        cache.par.outputindex = 0
+        if hasattr(cache.par, "replaceindex"):
+            cache.par.replaceindex = 0
+        const.par.const0name = "mix"
+        const.par.const0value = 0
+
+        # Show the live image before the cross expression is installed.
+        try:
+            cross.par.cross.mode = ParMode.CONSTANT
+            cross.par.cross = 0
+        except Exception:
+            pass
+
+        self._connect_input(sw, cross, 0)
+        self._connect_input(cache, cross, 1)
+        self._connect_input(sw, cache, 0)
+        self._connect_input(cross, out, 0)
+
+        try:
+            sw.cook(force=True)
+            cache.par.replacespulse.pulse()
+            cache.cook(force=True)
+        except Exception as e:
+            print("[HandoffBridge] seed colour cache failed:", e)
+
+        try:
+            # Always read the trigger so it keeps cooking; a one-frame pulse is lost otherwise.
+            cross.par.cross.expr = (
+                "0 if parent().par.Colourcrossfade <= 0 else op('const_colour_fade')['mix']"
+            )
+        except Exception as e:
+            print("[HandoffBridge] colour cross expr failed:", e)
+
+    def _ensure_transitions(self):
+        colour = self._colour_comp()
+        if colour is None:
+            return
+        self._ensure_colour_pars(colour)
+        self._ensure_colour_crossfade(colour)
+        trig = self._xfade_trigger()
+        if trig is not None:
+            self._bind_animation_attack(trig)
+        self._transitions_ready = True
+
+    def _capture_colour(self, colour):
+        """Freeze the current live picture into cache_colour."""
+        sw = colour.op("switch_mode")
+        cache = colour.op("cache_colour")
+        if sw is None or cache is None:
+            return False
+        try:
+            sw.cook(force=True)
+            cache.par.replacespulse.pulse()
+            cache.cook(force=True)
+            return True
+        except Exception as e:
+            print("[HandoffBridge] capture colour failed:", e)
+            return False
+
+    def _ramp_signature(self, keys, operand):
+        norm = []
+        for k in keys or []:
+            norm.append(
+                (
+                    round(float(k.get("pos", 0)), 4),
+                    round(float(k.get("r", 0)), 4),
+                    round(float(k.get("g", 0)), 4),
+                    round(float(k.get("b", 0)), 4),
+                    round(float(k.get("a", 1)), 4),
+                )
+            )
+        return (str(operand or ""), tuple(norm))
+
+    def _dat_signature(self, colour):
+        operand = ""
+        if hasattr(colour.par, "Mode"):
+            try:
+                operand = str(colour.par.Mode.eval())
+            except Exception:
+                operand = ""
+        dat = colour.op("keys")
+        norm = []
+        if dat is not None:
+            for r in range(1, dat.numRows):
+                try:
+                    norm.append(
+                        (
+                            round(float(dat[r, "pos"].val), 4),
+                            round(float(dat[r, "r"].val), 4),
+                            round(float(dat[r, "g"].val), 4),
+                            round(float(dat[r, "b"].val), 4),
+                            round(float(dat[r, "a"].val), 4),
+                        )
+                    )
+                except Exception:
+                    continue
+        return (operand, tuple(norm))
+
+    def _write_ramp_keys(self, keys_dat, keys):
+        rows = [["pos", "r", "g", "b", "a"]]
+        for k in keys or []:
+            rows.append(
+                [
+                    str(float(k.get("pos", 0))),
+                    str(float(k.get("r", 0))),
+                    str(float(k.get("g", 0))),
+                    str(float(k.get("b", 0))),
+                    str(float(k.get("a", 1))),
+                ]
+            )
+        if len(rows) < 3:
+            rows = [
+                ["pos", "r", "g", "b", "a"],
+                ["0", "0", "0", "0", "1"],
+                ["1", "1", "1", "1", "1"],
+            ]
+        keys_dat.clear()
+        keys_dat.appendRows(rows)
+
+    def _apply_ramp_now(self, colour, keys, operand):
+        keys_dat = colour.op("keys")
+        if keys_dat is None:
+            print("[HandoffBridge] colourRamp/keys missing")
+            return False
+        if operand in ("off", "add", "multiply") and hasattr(colour.par, "Mode"):
+            colour.par.Mode = operand
+        self._write_ramp_keys(keys_dat, keys)
+        return True
+
+    def _poll_colour_xfade(self):
+        """Ease the cached picture out over Colourcrossfade seconds."""
+        if not self._colour_xfading:
+            return
+        colour = self._colour_comp()
+        if colour is None:
+            self._colour_xfading = False
+            return
+        secs = self._colour_fade_seconds(colour)
+        if secs <= 0:
+            self._set_colour_mix(colour, 0)
+            self._colour_xfading = False
+            return
+        u = (time.time() - self._colour_fade_t0) / secs
+        if u >= 1.0:
+            self._set_colour_mix(colour, 0)
+            self._colour_xfading = False
+        else:
+            self._set_colour_mix(colour, 1.0 - u)
+
     def apply_ramp_keys(self, keys, operand=None, speed=None):
         """
         Write colour ramp keys into colourRamp/keys (pos r g b a) and set the
         COMP's Ramp-page pars: Mode (off/add/multiply) and Speed (cycles/sec).
-        Inside the COMP, ramp.par.phase reads Speed and switch_mode bypasses
-        the composite when Mode is off.
+
+        Speed changes apply immediately. Key or blend-mode changes crossfade
+        over Colourcrossfade seconds (0 snaps). A change that arrives mid-fade
+        retargets the live ramp instead of restarting the dissolve.
         """
         colour = self._colour_comp()
         if colour is None:
             print("[HandoffBridge] colourRamp COMP missing; set Bridge.Colourpath")
             return False
-        keys_dat = colour.op("keys")
-        if keys_dat is None:
-            print("[HandoffBridge] colourRamp/keys missing")
-            return False
+        if not self._transitions_ready:
+            self._ensure_transitions()
         if speed is not None and hasattr(colour.par, "Speed"):
             try:
                 colour.par.Speed = float(speed)
             except Exception as e:
                 print("[HandoffBridge] set ramp speed failed:", e)
-        if operand in ("off", "add", "multiply") and hasattr(colour.par, "Mode"):
-            colour.par.Mode = operand
+        if colour.op("keys") is None:
+            print("[HandoffBridge] colourRamp/keys missing")
+            return False
         try:
-            rows = [["pos", "r", "g", "b", "a"]]
-            for k in keys or []:
-                rows.append(
-                    [
-                        str(float(k.get("pos", 0))),
-                        str(float(k.get("r", 0))),
-                        str(float(k.get("g", 0))),
-                        str(float(k.get("b", 0))),
-                        str(float(k.get("a", 1))),
-                    ]
-                )
-            if len(rows) < 3:
-                rows = [
-                    ["pos", "r", "g", "b", "a"],
-                    ["0", "0", "0", "0", "1"],
-                    ["1", "1", "1", "1", "1"],
-                ]
-            keys_dat.clear()
-            keys_dat.appendRows(rows)
+            current = self._dat_signature(colour)
+            target_operand = operand if operand in ("off", "add", "multiply") else current[0]
+            target = self._ramp_signature(keys, target_operand)
+            if target == current:
+                return True
+            # Key edits while the ramp is bypassed don't show, so don't freeze the picture.
+            visible = target_operand != "off" or current[0] != "off"
+            secs = self._colour_fade_seconds(colour)
+            can_fade = visible and secs > 0 and colour.op("cross_colour") is not None
+            if can_fade and not self._colour_xfading:
+                self._capture_colour(colour)
+                self._apply_ramp_now(colour, keys, target_operand)
+                self._colour_fade_t0 = time.time()
+                self._set_colour_mix(colour, 1)
+                self._colour_xfading = True
+            else:
+                self._apply_ramp_now(colour, keys, target_operand)
+                if not can_fade:
+                    self._set_colour_mix(colour, 0)
+                    self._colour_xfading = False
             return True
         except Exception as e:
             print("[HandoffBridge] apply_ramp_keys failed:", e)
@@ -1116,8 +1404,15 @@ class HandoffBridgeExt:
     def cook(self, frame_time=None):
         """Call from Execute DAT Frame Start each frame."""
         now = time.time()
+        if not self._transitions_ready:
+            try:
+                self._ensure_transitions()
+            except Exception as e:
+                print("[HandoffBridge] ensure transitions failed:", e)
+                self._transitions_ready = True
         self.poll_osc()
         self._poll_xfade()
+        self._poll_colour_xfade()
         if self._connected and now - self._last_status >= 1.0:
             self.send_status()
             self.send_heartbeat()

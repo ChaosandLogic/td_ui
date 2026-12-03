@@ -9,7 +9,6 @@ build/
 *.db-journal
 *.db-wal
 *.db-shm
-!apps/server/data/Handoff.db
 .DS_Store
 Thumbs.db
 *.log

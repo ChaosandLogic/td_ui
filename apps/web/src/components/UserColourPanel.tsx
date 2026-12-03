@@ -17,9 +17,17 @@ export function userColourParams(plugin: Plugin) {
   );
 }
 
+/** Other User-page controls on the colour ramp, such as the crossfade times. */
+export function userColourRampControls(plugin: Plugin) {
+  if (plugin.type !== "colour") return [];
+  return plugin.params.filter(
+    (p) => p.page === "User" && p.style !== "RGB" && p.style !== "RGBA" && !p.readOnly,
+  );
+}
+
 export function UserColourPanel({ plugins }: { plugins: Plugin[] }) {
   const qc = useQueryClient();
-  const { setParam } = useLive();
+  const { setParam, pulse } = useLive();
   const { data: ramp } = useQuery({ queryKey: ["colour-ramp"], queryFn: api.colourRamp });
   const { data: library } = useQuery({ queryKey: ["colour-ramps"], queryFn: api.colourRamps });
   const palettes = (library?.ramps ?? []).filter((r) => r.public);
@@ -76,6 +84,9 @@ export function UserColourPanel({ plugins }: { plugins: Plugin[] }) {
 
   const colourParams = plugins.flatMap((plugin) =>
     userColourParams(plugin).map((param) => ({ plugin, param })),
+  );
+  const rampControls = plugins.flatMap((plugin) =>
+    userColourRampControls(plugin).map((param) => ({ plugin, param })),
   );
   const sortedKeys = ramp ? [...ramp.keys].sort((a, b) => a.pos - b.pos) : [];
 
@@ -149,6 +160,16 @@ export function UserColourPanel({ plugins }: { plugins: Plugin[] }) {
           </SimpleGrid>
         </div>
       )}
+
+      {rampControls.map(({ plugin, param }) => (
+        <ParamControl
+          key={`${plugin.id}:${param.name}`}
+          param={param}
+          userRange
+          onChange={(v) => setParam(plugin.id, param.name, v)}
+          onPulse={() => pulse(plugin.id, param.name)}
+        />
+      ))}
 
       {colourParams.map(({ plugin, param }) => (
         <ParamControl

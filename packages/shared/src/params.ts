@@ -10,6 +10,15 @@ export function isLookPage(page: ParamPage | string): boolean {
   return page === "Look" || page === "User";
 }
 
+/**
+ * Installation-wide controls. They can live on a User page so end users can
+ * set them, but presets must not store or recall them.
+ */
+const GLOBAL_PARAM_NAMES = new Set(["Animationcrossfade", "Colourcrossfade"]);
+export function isGlobalParam(name: string): boolean {
+  return GLOBAL_PARAM_NAMES.has(name);
+}
+
 export const ParamStyle = z.enum([
   "Float",
   "Int",

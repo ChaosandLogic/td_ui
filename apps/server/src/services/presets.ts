@@ -1,13 +1,14 @@
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import type {
-  ColourRampKey,
-  ColourRampOperand,
-  CreatePreset,
-  Preset,
-  PresetParam,
-  Role,
-  UpdatePreset,
+import {
+  isGlobalParam,
+  type ColourRampKey,
+  type ColourRampOperand,
+  type CreatePreset,
+  type Preset,
+  type PresetParam,
+  type Role,
+  type UpdatePreset,
 } from "@handoff/shared";
 import { parseRole } from "../access.js";
 import type { Db } from "../db/index.js";
@@ -31,12 +32,16 @@ function parseRampOperand(raw: string | null | undefined): ColourRampOperand | n
   return null;
 }
 
+function withoutGlobalParams(params: PresetParam[]): PresetParam[] {
+  return params.filter((p) => !isGlobalParam(p.name));
+}
+
 function rowToPreset(row: typeof schema.presets.$inferSelect): Preset {
   return {
     id: row.id,
     name: row.name,
     activeSource: row.activeSource,
-    params: JSON.parse(row.paramsJson) as PresetParam[],
+    params: withoutGlobalParams(JSON.parse(row.paramsJson) as PresetParam[]),
     rampKeys: parseRampKeys(row.rampKeysJson),
     rampOperand: parseRampOperand(row.rampOperand),
     public: row.public === 1,
@@ -74,10 +79,9 @@ export class PresetService {
 
   create(input: CreatePreset, createdBy: Role = "admin"): Preset {
     const now = new Date().toISOString();
-    const params =
-      input.fromCurrent || !input.params
-        ? this.registry.getLookParams()
-        : input.params;
+    const params = withoutGlobalParams(
+      input.fromCurrent || !input.params ? this.registry.getLookParams() : input.params,
+    );
     const activeSource =
       input.activeSource !== undefined
         ? input.activeSource
@@ -134,7 +138,7 @@ export class PresetService {
       name: input.name ?? existing.name,
       activeSource:
         input.activeSource !== undefined ? input.activeSource : existing.activeSource,
-      params: input.params ?? existing.params,
+      params: withoutGlobalParams(input.params ?? existing.params),
       rampKeys: input.rampKeys !== undefined ? input.rampKeys : existing.rampKeys,
       rampOperand:
         input.rampOperand !== undefined ? input.rampOperand : existing.rampOperand,
@@ -176,6 +180,7 @@ export class PresetService {
       }
     }
     for (const p of preset.params) {
+      if (isGlobalParam(p.name)) continue;
       this.registry.setParam(p.pluginId, p.name, p.value, true);
       this.osc.sendParam(p.pluginId, p.name, p.value);
     }

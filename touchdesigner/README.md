@@ -142,6 +142,12 @@ On change: set B to the new index, pulse `trigger_xfade`. When the envelope hits
 
 Each source in the schema includes `switchIndex` from how it is wired into switch1.
 
+### Restart on switch
+
+Plugins listed in `RESTART_ON_SWITCH` (top of `HandoffBridgeExt.py`) are restarted as a transition to them begins, so they are seen from the start of their animation rather than part way through. Each one has a Text DAT named `restart` inside its COMP; the bridge runs it, and you can run it by hand too. Re-selecting the source already showing (or already being crossfaded to) does not restart it.
+
+To add a plugin: give its COMP a `restart` Text DAT and add its name to `RESTART_ON_SWITCH`.
+
 ### OSC reference (UDP `127.0.0.1:7000`)
 
 | Address | Args | Effect |

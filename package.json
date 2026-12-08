@@ -7,6 +7,7 @@
     "dev:server": "pnpm --filter @handoff/server dev",
     "dev:web": "pnpm --filter @handoff/web dev",
     "build": "pnpm -r run build",
+    "package": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1",
     "typecheck": "pnpm -r run typecheck"
   },
   "engines": {

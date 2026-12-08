@@ -1,6 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyStatic from "@fastify/static";
@@ -23,8 +21,6 @@ import { PlaylistPlayer } from "./playlistPlayer.js";
 import { registerRoutes } from "./api/routes.js";
 import { registerBrowserWs } from "./api/browserWs.js";
 import { registerAuth } from "./api/auth.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 async function main() {
   const db = createDb();
@@ -71,7 +67,7 @@ async function main() {
     return reply.send(err);
   });
 
-  const webDist = path.resolve(__dirname, "../../web/dist");
+  const webDist = config.webDist;
   const hasWebDist = fs.existsSync(webDist);
 
   registerAuth(app, auth);

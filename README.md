@@ -28,4 +28,14 @@ pnpm build
 pnpm --filter @handoff/server start
 ```
 
-On Windows, use `apps/server/scripts/install-service.ps1` and `touchdesigner/scripts/launch-touchplayer.ps1`.
+## Installing on a show PC (offline)
+
+On the dev machine:
+
+```bash
+pnpm package        # -> dist-release/Handoff-<version>.zip
+```
+
+Copy the zip to the show PC, extract it, and double-click `Install.cmd`. The same command updates an existing install. The zip bundles Node, the server with its dependencies, the web UI, the Windows service wrapper and the TouchDesigner files, so the PC needs no internet, Node or pnpm. See `scripts/release/README.txt` for what it installs, where data lives (`C:\ProgramData\Handoff`) and how to configure it.
+
+`apps/server/scripts/install-service.ps1` (node-windows) is the older dev-machine route and is replaced by the bundle for show PCs.

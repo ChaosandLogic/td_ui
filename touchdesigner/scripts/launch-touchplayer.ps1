@@ -10,26 +10,83 @@
 
 param(
   [string]$ToePath,
-  [string]$PlayerExe = "C:\Program Files\Derivative\TouchDesigner\bin\TouchPlayer.exe",
+  # Empty = use the newest installed TouchPlayer (or "playerExe" from config.json).
+  [string]$PlayerExe,
   [int]$Display = 0,
   [int]$BrowserDisplay = 0,
   [string]$UiUrl = "http://127.0.0.1:8787/",
-  [bool]$UiFullscreen = $true,
-  [switch]$InstallStartup
+  # A string, not [bool]: with -File every argument arrives as a string and a
+  # [bool] parameter rejects it. Accepts 1/0, true/false, $true/$false, on/off.
+  [Alias("UiFullscreen")][string]$UiFullscreenMode = "1",
+  [switch]$InstallStartup,
+  [string]$StartupUser = $env:USERNAME
 )
 
 $ErrorActionPreference = "Stop"
 
+$UiFullscreen = $UiFullscreenMode.Trim() -notmatch '^(0|false|\$false|no|off)$'
+
+# Installed copies (scripts\release\install.ps1) keep machine settings here.
+$ConfigPath = Join-Path $env:ProgramData "Handoff\config.json"
+$Config = $null
+if (Test-Path -LiteralPath $ConfigPath) {
+  try { $Config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json } catch {}
+}
+if (-not $PSBoundParameters.ContainsKey("UiUrl") -and $Config -and $Config.uiUrl) {
+  $UiUrl = [string]$Config.uiUrl
+}
 if (-not $ToePath) {
-  $ToePath = "C:\Users\Glen-M\Handoff\touchdesigner\accenture-Glen.toe"
+  if ($Config -and $Config.toePath -and (Test-Path -LiteralPath $Config.toePath)) {
+    $ToePath = [string]$Config.toePath
+  } else {
+    $ToePath = Join-Path $PSScriptRoot "..\accenture-Glen.toe"
+  }
 }
 $ToePath = (Resolve-Path -LiteralPath $ToePath).Path
 
-if (-not (Test-Path -LiteralPath $PlayerExe)) {
-  $PlayerExe = "C:\Program Files\Derivative\TouchDesigner\bin\TouchDesigner.exe"
+# Find the newest TouchDesigner install. Installs live side by side:
+#   ...\Derivative\TouchDesigner.2025.33230   (versioned folder)
+#   ...\Derivative\TouchDesigner              (unversioned; version is in the uninstall registry)
+function Get-LatestTouchPlayer {
+  $registry = @{}
+  foreach ($key in "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+                   "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*") {
+    Get-ItemProperty $key -ErrorAction SilentlyContinue |
+      Where-Object { $_.DisplayName -match '^TouchDesigner' -and $_.InstallLocation -and $_.DisplayVersion } |
+      ForEach-Object { $registry[([string]$_.InstallLocation).TrimEnd('\').ToLower()] = [string]$_.DisplayVersion }
+  }
+  $roots = @($env:ProgramW6432, $env:ProgramFiles, "C:\Program Files") |
+    Where-Object { $_ } | Select-Object -Unique |
+    ForEach-Object { Join-Path $_ "Derivative" } | Where-Object { Test-Path -LiteralPath $_ }
+  $found = @()
+  foreach ($root in $roots) {
+    foreach ($dir in Get-ChildItem -LiteralPath $root -Directory -Filter "TouchDesigner*" -ErrorAction SilentlyContinue) {
+      $exe = Join-Path $dir.FullName "bin\TouchPlayer.exe"
+      if (-not (Test-Path -LiteralPath $exe)) { $exe = Join-Path $dir.FullName "bin\TouchDesigner.exe" }
+      if (-not (Test-Path -LiteralPath $exe)) { continue }
+      $text = $null
+      if ($dir.Name -match '^TouchDesigner\.(\d+\.\d+)') { $text = $Matches[1] }
+      elseif ($registry.ContainsKey($dir.FullName.TrimEnd('\').ToLower())) { $text = $registry[$dir.FullName.TrimEnd('\').ToLower()] }
+      $ver = [version]"0.0"
+      if ($text -and $text -match '^\d+\.\d+') { $ver = [version]$Matches[0] }
+      $found += [pscustomobject]@{ Exe = $exe; Version = $ver; Text = $text; Dir = $dir.FullName }
+    }
+  }
+  # Newest build wins. At equal version a real TouchPlayer beats TouchDesigner.exe.
+  return $found | Sort-Object @{ Expression = { $_.Version }; Descending = $true },
+                              @{ Expression = { [int]((Split-Path -Leaf $_.Exe) -eq "TouchPlayer.exe") }; Descending = $true } |
+    Select-Object -First 1
 }
-if (-not (Test-Path -LiteralPath $PlayerExe)) {
-  throw "TouchPlayer.exe was not found."
+
+if (-not $PlayerExe -and $Config -and $Config.playerExe) { $PlayerExe = [string]$Config.playerExe }
+if ($PlayerExe) {
+  if (-not (Test-Path -LiteralPath $PlayerExe)) { throw "Player not found: $PlayerExe" }
+  Write-Host "Using configured player $PlayerExe"
+} else {
+  $latest = Get-LatestTouchPlayer
+  if (-not $latest) { throw "TouchPlayer.exe was not found under C:\Program Files\Derivative." }
+  $PlayerExe = $latest.Exe
+  Write-Host ("Using newest TouchDesigner install: {0} (version {1})" -f $latest.Dir, $(if ($latest.Text) { $latest.Text } else { "unknown" }))
 }
 
 if (-not ("HandoffDisplay" -as [type])) {
@@ -108,22 +165,23 @@ function Get-Screens {
 }
 
 function Install-TouchPlayerStartup {
-  param([int]$DisplayIndex, [string]$Project, [string]$ScriptPath, [bool]$Fullscreen)
+  param([int]$DisplayIndex, [string]$Project, [string]$ScriptPath, [bool]$Fullscreen, [string]$User)
   $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-  $fullscreenValue = if ($Fullscreen) { '$true' } else { '$false' }
+  # With -File, "$true" arrives as a string and a [bool] parameter rejects it. Use 1/0.
+  $fullscreenValue = if ($Fullscreen) { '1' } else { '0' }
   $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -ToePath `"$Project`" -UiFullscreen:$fullscreenValue"
   $action = New-ScheduledTaskAction -Execute $powershell -Argument $arguments
-  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
   $trigger.Delay = "PT20S"
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-  $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+  $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
   Register-ScheduledTask -TaskName "Handoff TouchPlayer" -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
   $uiMode = if ($Fullscreen) { "fullscreen" } else { "a window" }
-  Write-Host "At the next logon of $env:USERNAME, TouchPlayer opens on the virtual display and the web UI opens $uiMode on the physical screen."
+  Write-Host "At the next logon of $User, TouchPlayer opens on the virtual display and the web UI opens $uiMode on the physical screen."
 }
 
 if ($InstallStartup) {
-  Install-TouchPlayerStartup -DisplayIndex $Display -Project $ToePath -ScriptPath $PSCommandPath -Fullscreen $UiFullscreen
+  Install-TouchPlayerStartup -DisplayIndex $Display -Project $ToePath -ScriptPath $PSCommandPath -Fullscreen $UiFullscreen -User $StartupUser
   return
 }
 
@@ -230,7 +288,9 @@ Write-Host ("TouchPlayer target: {0} {1}x{2} at {3},{4}" -f $playerScreen.Device
 Write-Host ("Web UI target: {0} {1}x{2} at {3},{4}" -f $browserScreen.Device, $browserBounds.Width, $browserBounds.Height, $browserBounds.X, $browserBounds.Y)
 Write-Host "Starting $PlayerExe"
 # TouchPlayer is already perform-only and rejects -perform. Full TouchDesigner needs it.
-$launchArgs = @($ToePath)
+# Start-Process does not quote array items, and the installed path contains
+# spaces (C:\Program Files\Handoff), so quote the project path ourselves.
+$launchArgs = @("`"$ToePath`"")
 if ((Split-Path -Leaf $PlayerExe) -eq "TouchDesigner.exe") {
   $launchArgs += "-perform"
 }

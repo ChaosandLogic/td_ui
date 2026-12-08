@@ -4,6 +4,10 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 
+// Deployed installs (see scripts/release) set these so data lives outside the
+// app folder and survives updates. Dev runs fall back to the repo layout.
+const dataDir = process.env.DATA_DIR ?? path.join(root, "data");
+
 export const config = {
   host: process.env.HOST ?? "0.0.0.0",
   port: Number(process.env.PORT ?? 8787),
@@ -13,7 +17,8 @@ export const config = {
   browserWsPath: process.env.BROWSER_WS_PATH ?? "/ws",
   databasePath:
     process.env.DATABASE_URL?.replace(/^file:/, "") ??
-    path.join(root, "data", "Handoff.db"),
+    path.join(dataDir, "Handoff.db"),
+  webDist: process.env.WEB_DIST ?? path.resolve(root, "../web/dist"),
   timezone: process.env.TIMEZONE ?? "America/New_York",
   schedulerIntervalMs: 30_000,
 };

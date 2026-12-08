@@ -51,6 +51,19 @@ except Exception:
 
 
 PAGES = ("Look", "User", "Config", "Status")
+
+# Plugins that run their `restart` Text DAT whenever they are switched to, so a
+# transition always shows them from the start of their animation instead of
+# wherever their clock or counters happen to be. Each of these plugin COMPs
+# holds a Text DAT named `restart`; running that DAT restarts the animation.
+RESTART_ON_SWITCH = (
+    "Chromatic_Ripples",
+    "Radial_expansion",
+    "Fibonacci_Growth",
+    "Following_the_Sun",
+    "Expanding_Lines",
+    "Dot_Wave",
+)
 MULTI_STYLES = {
     "RGB": 3,
     "RGBA": 4,
@@ -900,10 +913,39 @@ class HandoffBridgeExt:
         if self._xfade_level(trig) >= 0.999:
             self._complete_xfade()
 
+    def _restart_source(self, ref, index):
+        """Restart the plugin behind Switch input `index` if it is in RESTART_ON_SWITCH.
+
+        Runs the plugin's `restart` Text DAT. Called as a transition to that
+        source begins, so it is seen from the start of its animation.
+        """
+        plugins = self._plugins_root()
+        if ref is None or plugins is None:
+            return
+        try:
+            if index < 0 or index >= len(ref.inputs) or not ref.inputs[index]:
+                return
+            plugin_id = self._plugin_id_for_op(ref.inputs[index])
+            if plugin_id not in RESTART_ON_SWITCH:
+                return
+            comp = plugins.op(plugin_id)
+            restart = comp.op("restart") if comp is not None else None
+            if restart is None:
+                print("[HandoffBridge] %s has no restart DAT" % plugin_id)
+                return
+            restart.run()
+        except Exception as e:
+            print("[HandoffBridge] restart source failed:", e)
+
     def set_active_source_index(self, index):
         """
-        Crossfade to a new source index via switch1 (A) → switchB (B) → cross1.
+        Crossfade to a new source index via switch1 (A) -> switchB (B) -> cross1.
         Only A and B are mixed — no intermediate switch inputs appear.
+
+        A source that is switched to is restarted first (see RESTART_ON_SWITCH),
+        so it is not already part way through its animation when it appears.
+        Re-selecting the source that is already showing, or the one already being
+        crossfaded to, does not restart it.
         """
         switch_a = self._switch_top()
         switch_b = self._switch_b_top()
@@ -935,6 +977,8 @@ class HandoffBridgeExt:
         # Zero length is a cut: both buses show the new source, cross stays at 0.
         if self._crossfade_seconds() <= 0:
             try:
+                if current_a != index:
+                    self._restart_source(ref, index)
                 if switch_b is not None:
                     switch_b.par.index = index
                 if switch_a is not None:
@@ -971,6 +1015,10 @@ class HandoffBridgeExt:
                 switch_a.par.index = current_b
             except Exception:
                 pass
+
+        # Bring the new source in from the start of its animation.
+        if self._switch_index_value(switch_a) != index:
+            self._restart_source(ref, index)
 
         if switch_b is not None:
             try:

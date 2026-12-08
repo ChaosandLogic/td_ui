@@ -63,8 +63,9 @@ function Install-Node {
   if (-not $winget) {
     throw "winget is not available. Install Node.js 22 from https://nodejs.org and run this script again."
   }
-  Write-Host "Installing Node.js LTS..."
-  & $winget.Source install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements
+  # Pinned to 22: better-sqlite3 is native and other majors may have no prebuilt binary.
+  Write-Host "Installing Node.js 22..."
+  & $winget.Source install --id OpenJS.NodeJS.22 -e --accept-source-agreements --accept-package-agreements
   # winget returns a non-zero code when the package is already installed.
   if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne -1978335189) {
     throw "winget exited with code $LASTEXITCODE"

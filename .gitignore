@@ -1,6 +1,5 @@
 node_modules/
 dist/
-dist-release/
 .release-cache/
 build/
 *.local
@@ -17,3 +16,4 @@ Thumbs.db
 .vite/
 coverage/
 *.tsbuildinfo
+.cursor/

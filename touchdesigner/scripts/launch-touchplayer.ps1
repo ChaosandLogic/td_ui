@@ -18,6 +18,10 @@ param(
   # A string, not [bool]: with -File every argument arrives as a string and a
   # [bool] parameter rejects it. Accepts 1/0, true/false, $true/$false, on/off.
   [Alias("UiFullscreen")][string]$UiFullscreenMode = "1",
+  # How long to wait for the web UI to answer before opening the browser. The
+  # "Handoff Server" service starts delayed-auto, which can be a couple of
+  # minutes after boot, well after this logon task runs.
+  [int]$ServerWaitSeconds = 300,
   [switch]$InstallStartup,
   [string]$StartupUser = $env:USERNAME
 )
@@ -333,6 +337,42 @@ function Pin-PlayerWindow {
 
 Pin-PlayerWindow -Process $proc -Bounds $bounds -Seconds 8
 Write-Host "TouchPlayer is being held on $($playerScreen.Device)."
+
+# Do not open the browser until the web UI answers. The service can still be
+# starting at logon, and a browser that loads first shows a "can't be reached"
+# page and never retries. TouchPlayer is already running and does not need the
+# server to start, so only the browser waits. The player window keeps being held
+# on its screen while we wait, because the project moves it after it loads.
+function Test-WebUi {
+  param([string]$Url)
+  try {
+    $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
+    return ($response.StatusCode -ge 200 -and $response.StatusCode -lt 400)
+  } catch {
+    return $false
+  }
+}
+
+$webUiUp = Test-WebUi -Url $UiUrl
+if (-not $webUiUp) {
+  Write-Host "Waiting up to $ServerWaitSeconds s for the web UI at $UiUrl ..."
+  $waitStart = Get-Date
+  $waitDeadline = $waitStart.AddSeconds($ServerWaitSeconds)
+  while (-not $webUiUp -and (Get-Date) -lt $waitDeadline) {
+    Pin-PlayerWindow -Process $proc -Bounds $bounds -Seconds 3
+    $webUiUp = Test-WebUi -Url $UiUrl
+  }
+  if ($webUiUp) {
+    Write-Host ("Web UI answered after {0:N0} s." -f ((Get-Date) - $waitStart).TotalSeconds)
+  } else {
+    $svc = Get-Service -Name "HandoffTD" -ErrorAction SilentlyContinue
+    if (-not $svc) { $svc = Get-Service -DisplayName "Handoff Server" -ErrorAction SilentlyContinue }
+    $svcState = if ($svc) { [string]$svc.Status } else { "not installed" }
+    Write-Warning "The web UI did not answer within $ServerWaitSeconds s (Handoff Server service: $svcState). Opening the browser anyway; reload it once the server is up."
+  }
+} else {
+  Write-Host "Web UI is already answering."
+}
 
 $browserCandidates = @(
   "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",

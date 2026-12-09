@@ -303,7 +303,7 @@ try {
   $defaults = [ordered]@{
     port     = 8787
     host     = "0.0.0.0"
-    timezone = "America/New_York"
+    timezone = "Europe/London"
     oscHost  = "127.0.0.1"
     oscPort  = 7000
     adminPin = ""

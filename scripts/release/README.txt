@@ -32,7 +32,7 @@ What it does
 Settings
 --------
 Edit C:\ProgramData\Handoff\config.json, then run Install.cmd again.
-  port, host, timezone (e.g. "America/New_York"), oscHost, oscPort,
+  port, host, timezone (e.g. "Europe/London"), oscHost, oscPort,
   adminPin (4+ characters, only used if no PIN is set yet),
   uiUrl (page shown on the kiosk screen), toePath (TouchDesigner project),
   playerExe (optional: pin a specific TouchPlayer.exe).

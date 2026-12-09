@@ -19,6 +19,6 @@ export const config = {
     process.env.DATABASE_URL?.replace(/^file:/, "") ??
     path.join(dataDir, "Handoff.db"),
   webDist: process.env.WEB_DIST ?? path.resolve(root, "../web/dist"),
-  timezone: process.env.TIMEZONE ?? "America/New_York",
+  timezone: process.env.TIMEZONE ?? "Europe/London",
   schedulerIntervalMs: 30_000,
 };
